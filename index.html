@@ -1484,7 +1484,7 @@ window.__startApp = function (user) {
       else if (first && (S._ts || 0) > rts && !S.example) { CL.dirty = true; cloudSchedule(); }
       else if (!CL.dirty) setSync('cok');
       first = false;
-    }, function () { setSync('cslow'); });
+    }, function (err) { setSync('cslow'); var el = $('#sync'); if (el) el.textContent += ' [Error: ' + ((err && (err.code || err.message)) || 'desconocido') + ']'; });
   }
 
   async function bootLocal() {
