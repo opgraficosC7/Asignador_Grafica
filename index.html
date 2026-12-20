@@ -1318,6 +1318,7 @@ window.__startApp = function (user) {
       saving: 'Guardando…',
       cload: 'Conectando con tu cuenta…',
       cok: 'Guardado en tu cuenta de Google (' + (user.email || '') + ') y en este navegador.',
+      cslow: 'No se pudo conectar con tu cuenta en la nube. Revisá que sea la misma cuenta de Google que usaste en Chrome y que Brave no esté bloqueando la conexión (Shields).',
       cerr: 'No se pudo guardar en la nube. Los cambios siguen en este navegador y se reintenta solo.',
       file: 'Guardado en el archivo ' + fname() + ' y en este navegador.',
       needperm: 'Hay un archivo de datos (' + fname() + '), pero hace falta tu permiso para usarlo.',
@@ -1439,6 +1440,7 @@ window.__startApp = function (user) {
 
   /* ---------- guardado en la nube (Firestore, un documento por cuenta) ---------- */
   var db = firebase.firestore();
+  try { db.settings({ experimentalForceLongPolling: true, merge: true }); } catch (e) { /* ya configurado */ }   /* más compatible con Brave y redes con filtros */
   function cloudRef() { return db.collection('users').doc(user.uid); }
   function cloudSchedule() {
     if (S.example || !CL.dirty) return;
@@ -1469,6 +1471,7 @@ window.__startApp = function (user) {
     $('#signOut').onclick = function () { firebase.auth().signOut().then(function () { location.reload(); }); };
     setSync('cload');
     var first = true;
+    setTimeout(function () { if (first) setSync('cslow'); }, 12000);
     cloudRef().onSnapshot(function (snap) {
       if (snap.metadata.hasPendingWrites) return;
       if (!snap.exists) {
@@ -1481,7 +1484,7 @@ window.__startApp = function (user) {
       else if (first && (S._ts || 0) > rts && !S.example) { CL.dirty = true; cloudSchedule(); }
       else if (!CL.dirty) setSync('cok');
       first = false;
-    }, function () { setSync('cerr'); });
+    }, function () { setSync('cslow'); });
   }
 
   async function bootLocal() {
