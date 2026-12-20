@@ -1,12 +1,25 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Cada persona solo puede leer y escribir su propio documento.
-    match /users/{uid} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+
+    // Correos autorizados a ver y editar el reparto compartido.
+    // Para sumar a alguien, agregá su correo (entre comillas, separado por coma).
+    function permitido() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in [
+          'opgraficos.c7@gmail.com',
+          'guipernia@gmail.com'
+        ];
     }
-    match /{document=**} {
-      allow read, write: if false;
+
+    match /shared/{doc} {
+      allow read, write: if permitido();
+    }
+
+    // Datos anteriores de cada cuenta: solo lectura, para pasarlos al espacio compartido.
+    match /users/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
     }
   }
 }
