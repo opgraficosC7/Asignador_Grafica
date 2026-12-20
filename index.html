@@ -1317,7 +1317,7 @@ window.__startApp = function (user) {
       nofile: 'Guardado en este navegador. Creá un archivo de datos para que además se guarde en una carpeta de tu computadora.',
       saving: 'Guardando…',
       cload: 'Conectando con tu cuenta…',
-      cok: 'Guardado en tu cuenta de Google (' + (user.email || '') + ') y en este navegador.',
+      cok: 'Datos compartidos guardados en la nube (sesión de ' + (user.email || '') + ') y en este navegador.',
       cslow: 'No se pudo conectar con tu cuenta en la nube. Revisá que sea la misma cuenta de Google que usaste en Chrome y que Brave no esté bloqueando la conexión (Shields).',
       cerr: 'No se pudo guardar en la nube. Los cambios siguen en este navegador y se reintenta solo.',
       file: 'Guardado en el archivo ' + fname() + ' y en este navegador.',
@@ -1441,7 +1441,7 @@ window.__startApp = function (user) {
   /* ---------- guardado en la nube (Firestore, un documento por cuenta) ---------- */
   var db = firebase.firestore();
   try { db.settings({ experimentalForceLongPolling: true, merge: true }); } catch (e) { /* ya configurado */ }   /* más compatible con Brave y redes con filtros */
-  function cloudRef() { return db.collection('users').doc(user.uid); }
+  function cloudRef() { return db.collection('shared').doc('main'); }   /* un único documento compartido por los correos autorizados */
   function cloudSchedule() {
     if (S.example || !CL.dirty) return;
     clearTimeout(CL.timer); setSync('saving');
@@ -1476,15 +1476,26 @@ window.__startApp = function (user) {
       if (snap.metadata.hasPendingWrites) return;
       if (!snap.exists) {
         if (snap.metadata.fromCache) return;
-        if (first && !S.example) { CL.dirty = true; cloudSchedule(); } else setSync('cok');
-        first = false; return;
+        var firstNow = first; first = false;
+        if (!firstNow) { setSync('cok'); return; }
+        /* primera vez: se traen los datos que esta cuenta tenía guardados antes de compartir, o los de este navegador */
+        db.collection('users').doc(user.uid).get().then(function (old) {
+          if (old.exists && old.data().json) { applyRemote(old.data()); CL.dirty = true; cloudSchedule(); }
+          else if (!S.example) { CL.dirty = true; cloudSchedule(); }
+          else setSync('cok');
+        }, function () { if (!S.example) { CL.dirty = true; cloudSchedule(); } else setSync('cok'); });
+        return;
       }
       var d = snap.data(), rts = d.ts || 0;
-      if (rts > (S._ts || 0)) { applyRemote(d); setSync('cok'); }
-      else if (first && (S._ts || 0) > rts && !S.example) { CL.dirty = true; cloudSchedule(); }
+      if ((first && rts !== (S._ts || 0)) || rts > (S._ts || 0)) { applyRemote(d); setSync('cok'); }
       else if (!CL.dirty) setSync('cok');
       first = false;
-    }, function (err) { setSync('cslow'); var el = $('#sync'); if (el) el.textContent += ' [Error: ' + ((err && (err.code || err.message)) || 'desconocido') + ']'; });
+    }, function (err) {
+      setSync('cslow'); var el = $('#sync'); if (!el) return;
+      el.textContent = (err && err.code === 'permission-denied')
+        ? 'Tu correo (' + (user.email || '') + ') no tiene acceso a los datos compartidos. Pedile a quien administra la app que lo agregue.'
+        : el.textContent + ' [Error: ' + ((err && (err.code || err.message)) || 'desconocido') + ']';
+    });
   }
 
   async function bootLocal() {
