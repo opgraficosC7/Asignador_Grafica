@@ -825,7 +825,8 @@ window.__startApp = function (user) {
         '<button class="x" type="button" data-act="delp" data-id="' + p.id + '" aria-label="Quitar a ' + esc(p.name) + '">×</button></div>' +
         (wk.on ? '' : legendRow(p, wk)) +
         '<div class="ranges">' + rows + '<div class="acts"><button class="link" type="button" data-act="addr" data-id="' + p.id + '">' + (wk.ranges.length ? '+ Agregar franja horaria' : '+ Limitar a un horario') + '</button>' +
-        '<button class="link" type="button" data-act="allw" data-id="' + p.id + '">Usar este horario todos los días</button></div></div>' +
+        '<button class="link" type="button" data-act="allw" data-id="' + p.id + '">Usar este horario todos los días</button>' +
+        '<button class="link" type="button" data-act="allwk" data-id="' + p.id + '">Usar toda la semana</button></div></div>' +
         '</article>';
     }).join('');
   }
@@ -1122,6 +1123,7 @@ window.__startApp = function (user) {
     if (!p) return;
     var wk = W(p);
     if (act === 'delp') {
+      if (!confirm('¿Quitar a ' + (p.name || 'esta persona') + '? Se borran también su disponibilidad y sus datos de todos los días.')) return;
       S.tasks.forEach(function (t) { if (t.pin === p.id) delete t.pin; });
       S.people = S.people.filter(function (x) { return x !== p; }); refresh();
     }
@@ -1131,6 +1133,11 @@ window.__startApp = function (user) {
       wk.ranges.push({ s: ls, e: last ? Math.min(ls + 180, 1439) : 960 }); refresh();
     }
     else if (act === 'delr') { wk.ranges.splice(+el.dataset.i, 1); refresh(); }
+    else if (act === 'allwk') {   /* lunes a viernes */
+      var src5 = clone(wk);
+      for (var d5 = 0; d5 < 5; d5++) p.week[d5] = clone(src5);
+      refresh();
+    }
     else if (act === 'allw') {
       var src = clone(wk);
       p.week = weekOf(function () { return clone(src); });
@@ -1157,6 +1164,8 @@ window.__startApp = function (user) {
   });
   $('#tasks').addEventListener('click', function (e) {
     var el = e.target.closest('[data-act="delt"]'); if (!el) return;
+    var tq = task(+el.dataset.id);
+    if (!confirm('¿Quitar la tarea "' + (tq ? tq.name : '') + '"?')) return;
     if (selId === +el.dataset.id) selId = null;
     S.tasks = S.tasks.filter(function (t) { return t.id !== +el.dataset.id; }); refresh();
   });
@@ -1222,6 +1231,8 @@ window.__startApp = function (user) {
     var rm = e.target.closest('[data-rm]');
     if (rm) {
       var rid = +rm.dataset.rm, rp = +rm.dataset.pid;
+      var rt0 = task(rid), rp0 = person(rp);
+      if (!confirm('¿Quitar la tarea "' + (rt0 ? rt0.name : '') + '"' + (rp0 ? ' a ' + rp0.name : '') + '?')) return;
       var cur = solve();
       (cur.asg[rp] || []).forEach(function (t) { if (typeof t.pin !== 'number') t.pin = rp; });   /* el resto de sus tareas no se mueve */
       var tk = S.tasks.filter(function (t) { return t.id === rid; })[0];
