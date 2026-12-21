@@ -370,6 +370,7 @@ body.in .gate { display: none; }
   <div class="cols" id="mainArea" data-tab="result">
     <section class="panel" data-pane="people" aria-labelledby="h-people">
       <div class="panel-h"><h2 id="h-people">Personas</h2><span class="count" id="peopleCount"></span></div>
+      <p class="count" id="wkNote"></p>
       <form class="add" id="addPerson">
         <input type="text" id="pName" class="grow" placeholder="Nombre de la persona" aria-label="Nombre de la persona" autocomplete="off">
         <button class="btn" type="submit">Agregar</button>
@@ -609,7 +610,17 @@ window.__startApp = function (user) {
   /* Ids que no se repiten entre computadoras: marca de tiempo por 1000 más un contador. */
   var idSeq = Math.floor(Math.random() * 1000);
   function nid() { idSeq = (idSeq + 1) % 1000; return Date.now() * 1000 + idSeq; }
-  function W(p) { return p.week[S.day]; }
+  /* La disponibilidad es por semana: p.week es la base (vale para las semanas que no se tocaron) y
+     p.over['AAAA-MM-DD' del lunes] guarda las semanas editadas, para que un cambio no pase a las demás. */
+  function wkKey() { return isoOf(weekMonday()); }
+  function weekArr(p) { return (p.over && p.over[wkKey()]) || p.week; }
+  function W(p) { return weekArr(p)[S.day]; }
+  function Wedit(p) {
+    if (!p.over) p.over = {};
+    var k = wkKey();
+    if (!p.over[k]) p.over[k] = clone(p.week);
+    return p.over[k][S.day];
+  }
   function dayTasks() { return S.tasks.filter(function (t) { return t.day === S.day; }); }
 
   /* ---------- algoritmo ---------- */
@@ -758,6 +769,7 @@ window.__startApp = function (user) {
     }).join('');
     $('#h-tasks').textContent = 'Tareas del ' + dayLow(S.day);
     $('#h-people').textContent = 'Personas el ' + dayLow(S.day);
+    $('#wkNote').textContent = 'La disponibilidad se guarda por semana: lo que cambies acá vale solo para la ' + weekLabel().toLowerCase() + '.';
     $('#h-result').textContent = 'Reparto del ' + dayLow(S.day);
     if (typeof labelFiles === 'function') labelFiles();
     var opts = '';
@@ -826,7 +838,8 @@ window.__startApp = function (user) {
         (wk.on ? '' : legendRow(p, wk)) +
         '<div class="ranges">' + rows + '<div class="acts"><button class="link" type="button" data-act="addr" data-id="' + p.id + '">' + (wk.ranges.length ? '+ Agregar franja horaria' : '+ Limitar a un horario') + '</button>' +
         '<button class="link" type="button" data-act="allw" data-id="' + p.id + '">Usar este horario todos los días</button>' +
-        '<button class="link" type="button" data-act="allwk" data-id="' + p.id + '">Usar toda la semana</button></div></div>' +
+        '<button class="link" type="button" data-act="allwk" data-id="' + p.id + '">Usar toda la semana</button>' +
+        '<button class="link" type="button" data-act="base" data-id="' + p.id + '">Usar como base de todas las semanas</button></div></div>' +
         '</article>';
     }).join('');
   }
@@ -1089,12 +1102,12 @@ window.__startApp = function (user) {
     var el = e.target;
     if (el.dataset.act === 'pname') { var p = person(+el.dataset.id); if (p) { p.name = el.value; refresh(false); } }
     if (el.dataset.act === 'plegajo') { var pl = person(+el.dataset.id); if (pl) { pl.legajo = el.value.slice(0, 20); refresh(false); } }
-    if (el.dataset.act === 'pnote') { var q = person(+el.dataset.id); if (q) { W(q).note = el.value.slice(0, 30); refresh(false); } }
+    if (el.dataset.act === 'pnote') { var q = person(+el.dataset.id); if (q) { Wedit(q).note = el.value.slice(0, 30); refresh(false); } }
   });
   $('#people').addEventListener('change', function (e) {
     var el = e.target, act = el.dataset.act, p = person(+el.dataset.id);
     if (!p) return;
-    var wk = W(p);
+    var wk = Wedit(p);
     if (act === 'on') {
       wk.on = el.checked;
       if (!wk.on) dayTasks().forEach(function (t) { if (t.pin === p.id) delete t.pin; });
@@ -1121,7 +1134,7 @@ window.__startApp = function (user) {
     var el = e.target.closest('[data-act]'); if (!el) return;
     var act = el.dataset.act, p = person(+el.dataset.id);
     if (!p) return;
-    var wk = W(p);
+    var wk = act === 'delp' ? W(p) : Wedit(p);
     if (act === 'delp') {
       if (!confirm('¿Quitar a ' + (p.name || 'esta persona') + '? Se borran también su disponibilidad y sus datos de todos los días.')) return;
       S.tasks.forEach(function (t) { if (t.pin === p.id) delete t.pin; });
@@ -1133,14 +1146,21 @@ window.__startApp = function (user) {
       wk.ranges.push({ s: ls, e: last ? Math.min(ls + 180, 1439) : 960 }); refresh();
     }
     else if (act === 'delr') { wk.ranges.splice(+el.dataset.i, 1); refresh(); }
-    else if (act === 'allwk') {   /* lunes a viernes */
-      var src5 = clone(wk);
-      for (var d5 = 0; d5 < 5; d5++) p.week[d5] = clone(src5);
+    else if (act === 'allwk') {   /* lunes a viernes de esta semana */
+      var src5 = clone(wk), ov5 = p.over[wkKey()];
+      for (var d5 = 0; d5 < 5; d5++) ov5[d5] = clone(src5);
       refresh();
     }
-    else if (act === 'allw') {
+    else if (act === 'allw') {   /* los 7 días de esta semana */
       var src = clone(wk);
-      p.week = weekOf(function () { return clone(src); });
+      p.over[wkKey()] = weekOf(function () { return clone(src); });
+      refresh();
+    }
+    else if (act === 'base') {
+      if (!confirm('¿Usar la disponibilidad de esta semana como base para todas las semanas de ' + p.name + '? No cambia las semanas que ya editaste a mano.')) return;
+      var cur = p.over[wkKey()];
+      p.week = weekOf(function (d) { var x = clone(cur[d]); delete x.note; return x; });
+      delete p.over[wkKey()];
       refresh();
     }
   });
@@ -1882,15 +1902,19 @@ window.__startApp = function (user) {
     if (po && po.options[0]) po.options[0].textContent = 'Solo el ' + dayLow(S.day);
     if (po && po.options[1]) po.options[1].textContent = 'Toda la semana (' + weekLabel().replace('Semana del ', '') + ')';
   }
+  function outWeek(arr) {
+    return arr.map(function (w, d) {
+      return { dia: DAYS[d], disponible: !!w.on, leyenda: w.note || undefined, franjas: w.ranges.map(function (r) { return { desde: toStr(r.s), hasta: toStr(r.e) }; }) };
+    });
+  }
   function exportPeople() {
     return {
       tipo: 'personas', version: 1, dias: DAYS,
       personas: S.people.map(function (p) {
         return {
           nombre: p.name, legajo: p.legajo || undefined, color: p.color,
-          semana: p.week.map(function (w, d) {
-            return { dia: DAYS[d], disponible: !!w.on, leyenda: w.note || undefined, franjas: w.ranges.map(function (r) { return { desde: toStr(r.s), hasta: toStr(r.e) }; }) };
-          })
+          semana: outWeek(p.week),
+          semanas: p.over && Object.keys(p.over).length ? Object.keys(p.over).reduce(function (a, k) { a[k] = outWeek(p.over[k]); return a; }, {}) : undefined
         };
       })
     };
@@ -1912,8 +1936,8 @@ window.__startApp = function (user) {
     return o.personas.map(function (p, i) {
       var name = String(p.nombre || '').trim() || ('Persona ' + (i + 1));
       var color = typeof p.color === 'number' ? ((Math.round(p.color) % NCOL) + NCOL) % NCOL : i % NCOL;
-      var week = weekOf(function (d) {
-        var w = (p.semana && p.semana[d]) || {};
+      function inWeek(sem) { return weekOf(function (d) {
+        var w = (sem && sem[d]) || {};
         var ranges = (Array.isArray(w.franjas) ? w.franjas : []).map(function (r) {
           var s = toMin(r && r.desde), e = toMin(r && r.hasta);
           return isNaN(s) || isNaN(e) ? null : { s: s, e: fixEnd(s, e) };
@@ -1922,9 +1946,11 @@ window.__startApp = function (user) {
         var note = String(w.leyenda || '').trim().slice(0, 30);
         if (note) wkd.note = note;
         return wkd;
-      });
+      }); }
+      var week = inWeek(p.semana), over = {};
+      if (p.semanas && typeof p.semanas === 'object') Object.keys(p.semanas).forEach(function (k) { if (parseIso(k) && Array.isArray(p.semanas[k])) over[k] = inWeek(p.semanas[k]); });
       var lg = String(p.legajo || '').trim().slice(0, 20);
-      return { id: nid(), name: name, legajo: lg, color: color, week: week };
+      return { id: nid(), name: name, legajo: lg, color: color, week: week, over: over };
     });
   }
   function parseTasks(o) {
