@@ -281,6 +281,7 @@ textarea { width: 100%; min-height: 160px; margin-top: 10px; background: var(--s
 #mainArea[data-tab="people"] > [data-pane="people"],
 #mainArea[data-tab="tasks"] > [data-pane="tasks"],
 #mainArea[data-tab="result"] > [data-pane="result"],
+#mainArea[data-tab="history"] > [data-pane="history"],
 #mainArea[data-tab="timeline"] > [data-pane="timeline"] { display: flex; }
 #tlPane { flex-direction: column; gap: 16px; }
 #people { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); gap: 12px; align-items: start; }
@@ -319,6 +320,19 @@ body.in .gate { display: none; }
 .gate-card code { font-family: var(--f-mono); font-size: 13px; background: var(--surface2); padding: 1px 5px; border-radius: 4px; }
 .userbar { display: flex; justify-content: flex-end; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
 .userbar span { overflow-wrap: anywhere; }
+/* ---- 24 hs, fecha fija, orden, histórico ---- */
+.t24 { width: 76px; text-align: center; font-family: var(--f-mono); font-size: 14px; padding: 6px 8px; }
+.tabdate { margin-left: auto; position: sticky; right: 0; flex: none; align-self: center; white-space: nowrap; font-family: var(--f-display); font-weight: 700; font-size: 15px; background: var(--bg); padding: 6px 2px 6px 16px; color: var(--fg); }
+.tabdate::before { content: "Cargando:"; font-family: var(--f-mono); font-weight: 400; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin-right: 8px; }
+.sortbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { appearance: none; border: 0; background: var(--surface2); padding: 6px 14px; font-weight: 600; font-size: 13px; cursor: pointer; color: var(--muted); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--on-ink); }
+.grp { font-family: var(--f-mono); font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin: 8px 0 0; }
+.hist { display: flex; flex-direction: column; gap: 6px; }
+.hrow { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: var(--surface2); border-radius: 10px; padding: 4px 6px 4px 12px; }
+.hrow span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pick { width: 100%; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 
@@ -364,6 +378,8 @@ body.in .gate { display: none; }
     <button type="button" role="tab" data-tab="tasks" aria-selected="false">Tareas <span class="bd" id="bdT"></span></button>
     <button type="button" role="tab" data-tab="result" aria-selected="true">Reparto</button>
     <button type="button" role="tab" data-tab="timeline" aria-selected="false">Línea de tiempo</button>
+    <button type="button" role="tab" data-tab="history" aria-selected="false">Histórico <span class="bd" id="bdH"></span></button>
+    <span class="tabdate" id="tabDate" aria-live="polite"></span>
   </nav>
 
 
@@ -391,14 +407,15 @@ body.in .gate { display: none; }
         <div class="meta"><span class="count" id="taskCount"></span><button class="btn ghost sm" id="clearTasks" type="button">Vaciar este día</button></div>
       </div>
       <form class="add" id="addTask">
-        <input type="text" id="tName" class="grow" placeholder="Nombre de la tarea" aria-label="Nombre de la tarea" autocomplete="off">
+        <input type="text" id="tName" class="grow" list="tList" placeholder="Nombre de la tarea" aria-label="Nombre de la tarea" autocomplete="off"><datalist id="tList"></datalist>
         <input type="text" id="tPlace" class="grow" maxlength="60" placeholder="Lugar (opcional)" aria-label="Lugar de la tarea" autocomplete="off">
-        <input type="time" id="tStart" value="09:00" aria-label="Hora de inicio">
-        <input type="time" id="tEnd" value="10:00" aria-label="Hora de fin">
+        <input type="text" class="t24" inputmode="numeric" maxlength="5" placeholder="HH:MM" autocomplete="off" id="tStart" value="09:00" aria-label="Hora de inicio">
+        <input type="text" class="t24" inputmode="numeric" maxlength="5" placeholder="HH:MM" autocomplete="off" id="tEnd" value="10:00" aria-label="Hora de fin">
         <button class="btn" type="submit">Agregar</button>
       </form>
       <p class="count">Si el fin es menor que el inicio, la tarea termina al día siguiente (por ejemplo, 17:00 a 01:00). Lo mismo vale para las franjas de las personas.</p>
       <p class="err" id="taskErr" hidden></p>
+      <div class="sortbar" id="sortBar"><span class="count">Ordenar por</span><span class="seg"><button type="button" data-sort="time" aria-pressed="true">Horario</button><button type="button" data-sort="place" aria-pressed="false">Lugar</button></span></div>
       <div class="stack" id="tasks"></div>
       <div class="copyrow">
         <label for="copyTo">Copiar las tareas de este día a</label>
@@ -414,6 +431,12 @@ body.in .gate { display: none; }
       </div>
     </div>
     </section>
+
+  <section class="panel" data-pane="history" aria-labelledby="h-hist">
+    <div class="panel-h"><h2 id="h-hist">Histórico de tareas</h2><span class="count" id="histCount"></span></div>
+    <p class="count">Lista general con los nombres de las tareas. Se usa para autocompletar al cargar tareas. Si quitás un nombre de acá, no cambia ninguna tarea ya cargada, ni de hoy ni de otros días.</p>
+    <div class="stack hist" id="histList"></div>
+  </section>
 
   <section class="result" data-pane="result" aria-labelledby="h-result">
     <div class="result-h">
@@ -443,14 +466,15 @@ body.in .gate { display: none; }
       </div>
     </section>
     <div class="sendbar">
-      <p>Para enviar a las personas: un PDF de solo lectura, en dos columnas, con el nombre, el horario y las tareas de cada una. También podés exportar el reparto a Excel.</p>
+      <p>Para enviar a las personas: un PDF o una imagen (.jpg) de solo lectura, en dos columnas, con el nombre, el horario y las tareas de cada una. También podés guardar el reparto en Excel.</p>
       <div class="btns">
-        <select id="pdfScope" aria-label="Qué incluir en el PDF o el Excel">
+        <select id="pdfScope" aria-label="Qué incluir al guardar">
           <option value="day">Solo este día</option>
           <option value="week">Toda la semana</option>
         </select>
-        <button class="btn sm" id="pdfBtn" type="button">Descargar PDF para enviar</button>
-        <button class="btn sm" id="xlsBtn" type="button">Descargar Excel</button>
+        <button class="btn sm" id="pdfBtn" type="button">Guardar PDF</button>
+        <button class="btn sm" id="xlsBtn" type="button">Guardar Excel</button>
+        <button class="btn sm" id="imgBtn" type="button">Guardar imagen</button>
       </div>
     </div>
     <div id="resultBody" class="result"></div>
@@ -521,7 +545,7 @@ window.__startApp = function (user) {
   function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function pad(n) { return String(n).padStart(2, '0'); }
   function toStr(m) { m = ((m % 1440) + 1440) % 1440; return pad(Math.floor(m / 60)) + ':' + pad(m % 60); }
-  function toMin(v) { var m = /^(\d{1,2}):(\d{2})/.exec(v || ''); return m ? (+m[1]) * 60 + (+m[2]) : NaN; }
+  function toMin(v) { var m = /^\s*(\d{1,2}):?(\d{2})(?::\d{2})?\s*$/.exec(v || ''); return m && +m[1] < 24 && +m[2] < 60 ? (+m[1]) * 60 + (+m[2]) : NaN; }
   /* Un fin menor al inicio significa "al día siguiente": se guarda sumando 1440 minutos. */
   function fixEnd(s, clock) { return clock > s ? clock : (clock === s ? s : clock + 1440); }
   function dur(m) { var h = Math.floor(m / 60), r = m % 60; if (!h) return r + ' min'; return r ? h + ' h ' + r + ' min' : h + ' h'; }
@@ -552,7 +576,7 @@ window.__startApp = function (user) {
     for (var d = 0; d < 5; d++) base.forEach(function (b) { tasks.push({ id: id++, day: d, name: b[0], s: toMin(b[1]), e: toMin(b[2]) }); });
     var wd = function (d) { return d < 5; };
     return {
-      example: true, seed: 1, nextId: 5000, day: TODAY, rules: { targetH: 8, gapMin: 1 },
+      example: true, seed: 1, nextId: 5000, day: TODAY, rules: { targetH: 8, gapMin: 1 }, history: uniqNames(tasks),
       people: [
         { id: 1, name: 'Lucía', color: 0, week: weekOf(function (d) { return { on: wd(d), ranges: [{ s: 480, e: 960 }] }; }) },
         { id: 2, name: 'Martín', color: 1, week: weekOf(function (d) { return { on: wd(d), ranges: [{ s: 480, e: 780 }, { s: 900, e: 1200 }] }; }) },
@@ -563,7 +587,18 @@ window.__startApp = function (user) {
       tasks: tasks
     };
   }
+  /* nombres de tareas sin repetir (sin distinguir mayúsculas), para el histórico */
+  function uniqNames(tasks) {
+    var seen = {}, out = [];
+    (tasks || []).forEach(function (t) {
+      var n = String(t && t.name || '').trim(), k = n.toLowerCase();
+      if (n && !seen[k]) { seen[k] = 1; out.push(n); }
+    });
+    return out;
+  }
   function migrate(o) {
+    if (!Array.isArray(o.history)) o.history = uniqNames(o.tasks);
+    else o.history = uniqNames(o.history.map(function (n) { return { name: n }; }));
     if (typeof o.day !== 'number') o.day = TODAY;
     if (!o.rules) o.rules = { targetH: 8, gapMin: 1 };
     o.people.forEach(function (p) {
@@ -595,7 +630,15 @@ window.__startApp = function (user) {
   var SAMPLE_SIG = null;
   var CL = { sig: stable(core(S)), timer: null, dirty: false };   /* estado de la sincronización con la nube */
   var addFor = null;   /* persona cuyo formulario "Agregar tarea" está abierto en el reparto */
-  function core(o) { return { people: o.people, tasks: o.tasks, rules: o.rules }; }
+  var taskSort = 'time', pendingT = false, pendingP = false;
+  try { if (localStorage.getItem('asignador-orden') === 'place') taskSort = 'place'; } catch (e) { /* nada */ }
+  function histAdd(n) {
+    n = String(n || '').trim(); if (!n) return;
+    if (!S.history) S.history = [];
+    var k = n.toLowerCase();
+    if (!S.history.some(function (h) { return String(h).toLowerCase() === k; })) S.history.push(n);
+  }
+  function core(o) { return { people: o.people, tasks: o.tasks, rules: o.rules, history: o.history }; }
   function save() {
     /* los datos dejan de ser "de ejemplo" apenas se tocan */
     if (S.example) {
@@ -769,6 +812,7 @@ window.__startApp = function (user) {
     }).join('');
     $('#h-tasks').textContent = 'Tareas del ' + dayLow(S.day);
     $('#h-people').textContent = 'Personas el ' + dayLow(S.day);
+    $('#tabDate').textContent = dayFullY(S.day);
     $('#wkNote').textContent = 'La disponibilidad se guarda por semana: lo que cambies acá vale solo para la ' + weekLabel().toLowerCase() + '.';
     $('#h-result').textContent = 'Reparto del ' + dayLow(S.day);
     if (typeof labelFiles === 'function') labelFiles();
@@ -787,10 +831,13 @@ window.__startApp = function (user) {
     if (addFor !== p.id) return '<div class="addrow"><button class="link" type="button" data-addfor="' + p.id + '">+ Agregar tarea</button></div>';
     var rs = W(p).ranges.filter(function (r) { return r.e > r.s; });
     var from = L.length ? Math.max.apply(null, L.map(function (t) { return t.e; })) + 30 : (rs.length ? rs[0].s : 540);
+    var cand = dayTasks().filter(function (t) { return t.e > t.s && !t.man; }).sort(function (a, b) { return a.s - b.s || a.e - b.e; });
     return '<div class="addrow"><form class="mini" data-form="' + p.id + '">' +
-      '<input type="text" id="mtN" maxlength="80" list="mtList" placeholder="Nombre de la tarea (o elegí una del día para compartirla)" aria-label="Nombre de la tarea" autocomplete="off">' +
-      '<datalist id="mtList">' + dayTasks().filter(function (t) { return t.e > t.s; }).map(function (t) { return '<option value="' + esc(t.name) + '">' + esc(span(t)) + '</option>'; }).join('') + '</datalist>' +
-      '<div class="mini-row"><input type="time" id="mtS" value="' + toStr(from) + '" aria-label="Hora de inicio"><span class="sep">a</span><input type="time" id="mtE" value="' + toStr(from + 60) + '" aria-label="Hora de fin"></div>' +
+      '<select id="mtSel" class="pick" aria-label="Elegir una tarea cargada en la pestaña Tareas"><option value="">Elegir una tarea cargada del día…</option>' +
+      cand.map(function (t) { return '<option value="' + t.id + '">' + esc(toStr(t.s) + ' a ' + toStr(t.e) + ' · ' + t.name + (t.place ? ' · ' + t.place : '')) + '</option>'; }).join('') + '</select>' +
+      '<input type="text" id="mtN" maxlength="80" list="mtList" placeholder="O escribí para autocompletar" aria-label="Nombre de la tarea" autocomplete="off">' +
+      '<datalist id="mtList">' + cand.map(function (t) { return '<option value="' + esc(t.name) + '">' + esc(span(t) + (t.place ? ' · ' + t.place : '')) + '</option>'; }).join('') + '</datalist>' +
+      '<div class="mini-row"><input type="text" class="t24" inputmode="numeric" maxlength="5" placeholder="HH:MM" autocomplete="off" id="mtS" value="' + toStr(from) + '" aria-label="Hora de inicio"><span class="sep">a</span><input type="text" class="t24" inputmode="numeric" maxlength="5" placeholder="HH:MM" autocomplete="off" id="mtE" value="' + toStr(from + 60) + '" aria-label="Hora de fin"></div>' +
       '<input type="text" id="mtP" maxlength="60" placeholder="Lugar (opcional)" aria-label="Lugar de la tarea" autocomplete="off">' +
       '<p class="err" hidden></p>' +
       '<div class="mini-btns"><button class="btn sm" type="submit">Agregar a ' + esc(p.name) + '</button><button class="btn ghost sm" type="button" data-cancel="1">Cancelar</button></div>' +
@@ -810,7 +857,7 @@ window.__startApp = function (user) {
       '</div>';
   }
   function renderPeople() {
-    var box = $('#people');
+    var box = $('#people'); pendingP = false;
     var onCount = S.people.filter(function (p) { return W(p).on; }).length;
     $('#peopleCount').textContent = S.people.length ? onCount + ' de ' + S.people.length + ' disponibles' : '';
     if (!S.people.length) { box.innerHTML = '<p class="empty">Todavía no cargaste a nadie. Agregá la primera persona arriba.</p>'; return; }
@@ -819,9 +866,9 @@ window.__startApp = function (user) {
       var rows = wk.ranges.map(function (r, i) {
         var bad = rangeBad(r);
         return '<div class="rg' + (bad ? ' bad' : '') + '"><span class="lab">Franja</span>' +
-          '<input type="time" id="rs' + p.id + '_' + i + '" data-act="rs" data-id="' + p.id + '" data-i="' + i + '" value="' + toStr(r.s) + '" aria-label="Desde, ' + esc(p.name) + '">' +
+          '<input type="text" class="t24" inputmode="numeric" maxlength="5" placeholder="HH:MM" autocomplete="off" id="rs' + p.id + '_' + i + '" data-act="rs" data-id="' + p.id + '" data-i="' + i + '" value="' + toStr(r.s) + '" aria-label="Desde, ' + esc(p.name) + '">' +
           '<span class="sep">a</span>' +
-          '<input type="time" id="re' + p.id + '_' + i + '" data-act="re" data-id="' + p.id + '" data-i="' + i + '" value="' + toStr(r.e) + '" aria-label="Hasta, ' + esc(p.name) + '">' +
+          '<input type="text" class="t24" inputmode="numeric" maxlength="5" placeholder="HH:MM" autocomplete="off" id="re' + p.id + '_' + i + '" data-act="re" data-id="' + p.id + '" data-i="' + i + '" value="' + toStr(r.e) + '" aria-label="Hasta, ' + esc(p.name) + '">' +
           (!bad && r.e >= 1440 ? '<span class="plus">día siguiente</span>' : '') +
           '<button class="x" type="button" data-act="delr" data-id="' + p.id + '" data-i="' + i + '" aria-label="Quitar franja">×</button>' +
           (bad ? '<span class="hint">El fin no puede ser igual al inicio.</span>' : '') + '</div>';
@@ -850,20 +897,52 @@ window.__startApp = function (user) {
     var mine = dayTasks();
     $('#taskCount').textContent = mine.length ? mine.length + (mine.length === 1 ? ' tarea' : ' tareas') : '';
     if (!mine.length) { box.innerHTML = '<p class="empty">No hay tareas para el ' + dayLow(S.day) + '. Cargá una con su hora de inicio y fin.</p>'; return; }
+    pendingT = false;
     var list = mine.slice().sort(function (a, b) { return a.s - b.s || a.e - b.e; });
+    if (taskSort === 'place') list.sort(function (a, b) {
+      var pa = (a.place || '').trim().toLowerCase(), pb = (b.place || '').trim().toLowerCase();
+      if (!pa !== !pb) return pa ? -1 : 1;
+      return pa.localeCompare(pb, 'es') || a.s - b.s || a.e - b.e;
+    });
+    var lastG = null;
+    Array.prototype.forEach.call(document.querySelectorAll('#sortBar [data-sort]'), function (b) { b.setAttribute('aria-pressed', String(b.dataset.sort === taskSort)); });
     box.innerHTML = list.map(function (t) {
-      var bad = !(t.e > t.s);
-      return '<div class="task' + (bad ? ' bad' : '') + '">' +
+      var bad = !(t.e > t.s), gh = '';
+      if (taskSort === 'place') { var g = (t.place || '').trim() || 'Sin lugar', gk = g.toLowerCase(); if (gk !== lastG) { lastG = gk; gh = '<p class="grp">' + esc(g) + '</p>'; } }
+      return gh + '<div class="task' + (bad ? ' bad' : '') + '">' +
         '<input type="text" class="tname" id="tn' + t.id + '" data-act="tname" data-id="' + t.id + '" value="' + esc(t.name) + '" aria-label="Nombre de la tarea">' +
         '<input type="text" class="tname tplace" id="tp' + t.id + '" data-act="tplace" data-id="' + t.id + '" maxlength="60" value="' + esc(t.place || '') + '" placeholder="Lugar (opcional)" aria-label="Lugar de la tarea">' +
-        '<div class="tt"><input type="time" id="ts' + t.id + '" data-act="ts" data-id="' + t.id + '" value="' + toStr(t.s) + '" aria-label="Inicio">' +
-        '<span class="sep">–</span><input type="time" id="te' + t.id + '" data-act="te" data-id="' + t.id + '" value="' + toStr(t.e) + '" aria-label="Fin"></div>' +
+        '<div class="tt"><input type="text" class="t24" inputmode="numeric" maxlength="5" placeholder="HH:MM" autocomplete="off" id="ts' + t.id + '" data-act="ts" data-id="' + t.id + '" value="' + toStr(t.s) + '" aria-label="Inicio">' +
+        '<span class="sep">–</span><input type="text" class="t24" inputmode="numeric" maxlength="5" placeholder="HH:MM" autocomplete="off" id="te' + t.id + '" data-act="te" data-id="' + t.id + '" value="' + toStr(t.e) + '" aria-label="Fin"></div>' +
         '<span class="dur">' + (bad ? '—' : dur(t.e - t.s) + (t.e >= 1440 ? ' · +1 día' : '')) + '</span>' +
         '<button class="x" type="button" data-act="delt" data-id="' + t.id + '" aria-label="Quitar ' + esc(t.name) + '">×</button>' +
         (bad ? '<span class="hint">El fin no puede ser igual al inicio. Esta tarea no se reparte.</span>' : '') +
         '</div>';
     }).join('');
   }
+
+  /* ---------- render: histórico (y lista de autocompletar) ---------- */
+  function renderHistory() {
+    var hs = (S.history || []).map(function (n, i) { return { n: n, i: i }; }).sort(function (a, b) { return String(a.n).localeCompare(String(b.n), 'es'); });
+    $('#histCount').textContent = hs.length ? hs.length + (hs.length === 1 ? ' nombre' : ' nombres') : '';
+    $('#bdH').textContent = hs.length;
+    $('#histList').innerHTML = hs.length ? hs.map(function (h) {
+      return '<div class="hrow"><span>' + esc(h.n) + '</span><button class="x" type="button" data-hdel="' + h.i + '" aria-label="Quitar ' + esc(h.n) + ' del histórico">×</button></div>';
+    }).join('') : '<p class="empty">Todavía no hay tareas en el histórico. Se completa solo a medida que cargás tareas.</p>';
+    $('#tList').innerHTML = hs.map(function (h) { return '<option value="' + esc(h.n) + '"></option>'; }).join('');
+  }
+  $('#histList').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-hdel]'); if (!b) return;
+    var i = +b.dataset.hdel, n = S.history[i];
+    if (n === undefined || !confirm('¿Quitar "' + n + '" del histórico? No cambia las tareas ya cargadas.')) return;
+    S.history.splice(i, 1); refresh(false);
+  });
+  $('#sortBar').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-sort]'); if (!b) return;
+    taskSort = b.dataset.sort === 'place' ? 'place' : 'time';
+    try { localStorage.setItem('asignador-orden', taskSort); } catch (er) { /* nada */ }
+    renderTasks();
+  });
 
   /* ---------- render: reparto ---------- */
   var lastText = '';
@@ -1046,12 +1125,13 @@ window.__startApp = function (user) {
     var bs = Array.prototype.slice.call(tabsEl.querySelectorAll('button')), i = bs.indexOf(document.activeElement);
     if (i < 0) return; var n = bs[(i + (e.key === 'ArrowRight' ? 1 : bs.length - 1)) % bs.length]; n.focus(); showTab(n.dataset.tab);
   });
-  (function () { var t = 'result'; try { t = localStorage.getItem('asignador-tab') || 'result'; } catch (e) { /* nada */ } if (!/^(people|tasks|result|timeline)$/.test(t)) t = 'result'; showTab(t); })();
+  (function () { var t = 'result'; try { t = localStorage.getItem('asignador-tab') || 'result'; } catch (e) { /* nada */ } if (!/^(people|tasks|result|timeline|history)$/.test(t)) t = 'result'; showTab(t); })();
   function refresh(lists) {
     save();
     renderDays();
     if (lists !== false) { renderPeople(); renderTasks(); }
     renderResult();
+    renderHistory();
     $('#bdP').textContent = S.people.length; $('#bdT').textContent = dayTasks().length;
     $('#note').hidden = !S.example;
   }
@@ -1093,6 +1173,7 @@ window.__startApp = function (user) {
     if (en === s) { err.textContent = 'La hora de fin no puede ser igual a la de inicio.'; err.hidden = false; return; }
     err.hidden = true;
     en = fixEnd(s, en);
+    histAdd($('#tName').value);
     var name = $('#tName').value.trim() || ('Tarea ' + (dayTasks().length + 1));
     S.tasks.push({ id: nid(), day: S.day, name: name, s: s, e: en, place: $('#tPlace').value.trim() });
     $('#tName').value = ''; $('#tPlace').value = ''; refresh(); $('#tName').focus();
@@ -1127,7 +1208,12 @@ window.__startApp = function (user) {
         if (act === 'rs') { var c = r.e % 1440; r.s = v; r.e = fixEnd(v, c); }
         else r.e = fixEnd(r.s, v);
       }
-      refresh();
+      var rgRow = el.closest('.rg');
+      if (rgRow && r) {
+        rgRow.querySelector('[data-act="rs"]').value = toStr(r.s); rgRow.querySelector('[data-act="re"]').value = toStr(r.e);
+        rgRow.classList.toggle('bad', rangeBad(r));
+      }
+      pendingP = true; refresh(false);
     }
   });
   $('#people').addEventListener('click', function (e) {
@@ -1179,9 +1265,45 @@ window.__startApp = function (user) {
         if (act === 'ts') { var c = t.e % 1440; t.s = v; t.e = fixEnd(v, c); }
         else t.e = fixEnd(t.s, v);
       }
-      refresh();
+      var row = el.closest('.task');
+      if (row) {   /* la fila se actualiza en el lugar; la lista se reordena recién al salir de la fila */
+        row.querySelector('[data-act="ts"]').value = toStr(t.s); row.querySelector('[data-act="te"]').value = toStr(t.e);
+        var bd = !(t.e > t.s); row.classList.toggle('bad', bd);
+        row.querySelector('.dur').textContent = bd ? '—' : dur(t.e - t.s) + (t.e >= 1440 ? ' · +1 día' : '');
+      }
+      pendingT = true; refresh(false);
     }
+    else if (act === 'tname') { histAdd(t.name); renderHistory(); }
+    else if (act === 'tplace' && taskSort === 'place') pendingT = true;
   });
+  function deferRender(box, rowSel, flag, fn) {
+    box.addEventListener('focusout', function (e) {
+      if (!flag()) return;
+      var row = e.target.closest(rowSel), to = e.relatedTarget;
+      if (row && to && row.contains(to)) return;
+      if (to && to.tagName === 'BUTTON') return;
+      setTimeout(function () {
+        if (!flag()) return;
+        var ae = document.activeElement, rid = ae && ae.id && box.contains(ae) ? ae.id : null;
+        fn();
+        if (rid) { var n = document.getElementById(rid); if (n) { n.focus(); if (n.select) n.select(); } }
+      }, 0);
+    });
+  }
+  deferRender($('#tasks'), '.task', function () { return pendingT; }, renderTasks);
+  deferRender($('#people'), '.rg', function () { return pendingP; }, renderPeople);
+  /* escribir horas en 24 hs: 0930 pasa a 09:30 */
+  document.addEventListener('input', function (e) {
+    var el = e.target; if (!el.classList || !el.classList.contains('t24')) return;
+    var v = el.value.replace(/[^\d:]/g, '');
+    if (/^\d{3,4}$/.test(v)) v = v.slice(0, -2) + ':' + v.slice(-2);
+    else if (/^\d{2}$/.test(v) && e.inputType && e.inputType.indexOf('insert') === 0) v += ':';
+    if (v !== el.value) el.value = v;
+  });
+  document.addEventListener('change', function (e) {
+    var el = e.target; if (!el.classList || !el.classList.contains('t24')) return;
+    var m = toMin(el.value); if (!isNaN(m)) el.value = toStr(m);
+  }, true);
   $('#tasks').addEventListener('click', function (e) {
     var el = e.target.closest('[data-act="delt"]'); if (!el) return;
     var tq = task(+el.dataset.id);
@@ -1216,7 +1338,7 @@ window.__startApp = function (user) {
     S.tasks = S.tasks.filter(function (t) { return t.day !== S.day; }); S.example = false; refresh();
   });
   twoStep($('#clearAll'), 'Tocá de nuevo para vaciar todo', function () {
-    S = { example: false, seed: 1, nextId: 1, day: S.day, weekStart: S.weekStart, rules: S.rules, people: [], tasks: [] }; refresh();
+    S = { example: false, seed: 1, nextId: 1, day: S.day, weekStart: S.weekStart, rules: S.rules, people: [], tasks: [], history: S.history }; refresh();
   });
   $('#keepSample').addEventListener('click', function () { S.example = false; refresh(false); });
 
@@ -1270,11 +1392,19 @@ window.__startApp = function (user) {
   rb.addEventListener('change', function (e) {
     if (e.target.id === 'selTo' && selId) pinTask(selId, e.target.value === 'none' ? -1 : +e.target.value);
   });
+  function fillManual(m) { $('#mtN').value = m.name; $('#mtS').value = toStr(m.s); $('#mtE').value = toStr(m.e); $('#mtP').value = m.place || ''; }
+  function byName() {
+    var v = $('#mtN').value.trim().toLowerCase();
+    return v ? dayTasks().filter(function (t) { return t.e > t.s && !t.man && t.name.toLowerCase() === v; })[0] : null;
+  }
   rb.addEventListener('change', function (e) {
+    if (e.target.id === 'mtSel') { var tt = task(+e.target.value); if (tt) fillManual(tt); return; }
     if (e.target.id !== 'mtN') return;
-    var v = e.target.value.trim().toLowerCase();
-    var m = dayTasks().filter(function (t) { return t.e > t.s && t.name.toLowerCase() === v; })[0];
-    if (m) { $('#mtS').value = toStr(m.s); $('#mtE').value = toStr(m.e); if (m.place) $('#mtP').value = m.place; }
+    var m = byName(); if (m) { fillManual(m); $('#mtSel').value = String(m.id); }
+  });
+  rb.addEventListener('input', function (e) {
+    if (e.target.id !== 'mtN') return;
+    var m = byName(); if (m) { fillManual(m); $('#mtSel').value = String(m.id); }
   });
   rb.addEventListener('submit', function (e) {
     var f = e.target.closest ? e.target.closest('form[data-form]') : null; if (!f) return;
@@ -1366,7 +1496,7 @@ window.__startApp = function (user) {
     return JSON.stringify(v);
   }
   function snapshotData() {
-    return { tipo: 'asignador-datos', version: 1, guardado: new Date().toISOString(), reglas: S.rules, personas: S.people, tareas: S.tasks };
+    return { tipo: 'asignador-datos', version: 1, guardado: new Date().toISOString(), reglas: S.rules, personas: S.people, tareas: S.tasks, historial: S.history };
   }
   function parseData(o) {
     if (!o || o.tipo !== 'asignador-datos' || !Array.isArray(o.personas) || !Array.isArray(o.tareas)) {
@@ -1376,11 +1506,11 @@ window.__startApp = function (user) {
     return migrate({
       day: S.day,
       rules: { targetH: +r.targetH > 0 ? +r.targetH : 8, gapMin: +r.gapMin >= 1 ? +r.gapMin : 1, title: String(r.title || '').slice(0, 40) },
-      people: clone(o.personas), tasks: clone(o.tareas)
+      people: clone(o.personas), tasks: clone(o.tareas), history: Array.isArray(o.historial) ? clone(o.historial) : undefined
     });
   }
   function applyData(d) {
-    S.rules = d.rules; S.people = d.people; S.tasks = d.tasks; S.example = false; selId = null;
+    S.rules = d.rules; S.people = d.people; S.tasks = d.tasks; S.history = d.history; S.example = false; selId = null;
     tH.value = S.rules.targetH; gM.value = S.rules.gapMin; $('#pdfTitle').value = S.rules.title || '';
     refresh();
   }
@@ -1481,7 +1611,7 @@ window.__startApp = function (user) {
   function cloudPush() {
     if (S.example || !CL.dirty) return;
     CL.dirty = false;
-    var payload = { v: 1, ts: S._ts || Date.now(), email: user.email || '', json: JSON.stringify({ rules: S.rules, people: S.people, tasks: S.tasks }) };
+    var payload = { v: 1, ts: S._ts || Date.now(), email: user.email || '', json: JSON.stringify({ rules: S.rules, people: S.people, tasks: S.tasks, history: S.history }) };
     return cloudRef().set(payload).then(function () { if (!CL.dirty) setSync('cok'); }, function () {
       CL.dirty = true; setSync('cerr'); clearTimeout(CL.timer); CL.timer = setTimeout(cloudPush, 15000);
     });
@@ -1489,8 +1619,8 @@ window.__startApp = function (user) {
   function applyRemote(d) {
     var o; try { o = JSON.parse(d.json); } catch (e) { return; }
     if (!o || !Array.isArray(o.people) || !Array.isArray(o.tasks)) return;
-    var m = migrate({ day: S.day, rules: o.rules || { targetH: 8, gapMin: 1 }, people: o.people, tasks: o.tasks });
-    S.rules = m.rules; S.people = m.people; S.tasks = m.tasks; S.example = false; S._ts = d.ts || 0;
+    var m = migrate({ day: S.day, rules: o.rules || { targetH: 8, gapMin: 1 }, people: o.people, tasks: o.tasks, history: o.history });
+    S.rules = m.rules; S.people = m.people; S.tasks = m.tasks; S.history = m.history; S.example = false; S._ts = d.ts || 0;
     selId = null; addFor = null;
     CL.sig = stable(core(S)); CL.dirty = false;
     tH.value = S.rules.targetH; gM.value = S.rules.gapMin; $('#pdfTitle').value = S.rules.title || '';
@@ -1793,6 +1923,39 @@ window.__startApp = function (user) {
     pdfBusy = false;
   }
   $('#pdfBtn').addEventListener('click', exportPdf);
+  /* imagen (.jpg): una por hoja; si son varias (toda la semana) se entregan juntas en un .zip */
+  function saveBlob(name, bytes, type, msg) {
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([bytes], { type: type }));
+    a.download = name;
+    document.body.appendChild(a); a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 800);
+    setStatus(msg);
+  }
+  async function exportImg() {
+    if (pdfBusy) return;
+    var week = $('#pdfScope').value === 'week';
+    var days = week ? [0, 1, 2, 3, 4, 5, 6] : [S.day];
+    var rosters = days.map(rosterFor).filter(function (r) { return r.tasks > 0 && r.onCount > 0; });
+    if (!rosters.length) {
+      setStatus(week ? 'No hay días con tareas y personas disponibles.' : 'Hace falta al menos una persona disponible y una tarea.');
+      return;
+    }
+    pdfBusy = true; setStatus('Armando la imagen…');
+    try {
+      await new Promise(function (res) { setTimeout(res, 30); });
+      var files = [];
+      rosters.forEach(function (r) {
+        renderRosterPages(r).forEach(function (pg, i, all) {
+          files.push({ name: fileSlug('Reparto ' + dayLow(r.day)) + (all.length > 1 ? '-' + (i + 1) : '') + '.jpg', data: pg.bytes });
+        });
+      });
+      if (files.length === 1) saveBlob(files[0].name, files[0].data, 'image/jpeg', 'Imagen guardada: ' + files[0].name);
+      else { var zn = fileSlug('Reparto ' + weekLabel()) + '.zip'; saveBlob(zn, zipStore(files), 'application/zip', 'Imágenes guardadas: ' + zn + ' (' + files.length + ' .jpg)'); }
+    } catch (err) { setStatus('No se pudo armar la imagen.'); }
+    pdfBusy = false;
+  }
+  $('#imgBtn').addEventListener('click', exportImg);
 
   function saveXlsx(name, bytes, sheets) {
     var a = document.createElement('a');
@@ -1813,7 +1976,7 @@ window.__startApp = function (user) {
     function u16(v) { return [v & 255, (v >>> 8) & 255]; }
     function u32(v) { return [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255]; }
     files.forEach(function (f) {
-      var nm = enc.encode(f.name), data = enc.encode(f.data), crc = crc32(data);
+      var nm = enc.encode(f.name), data = typeof f.data === 'string' ? enc.encode(f.data) : f.data, crc = crc32(data);
       var lh = new Uint8Array([0x50, 0x4B, 3, 4].concat(u16(20), u16(0x0800), u16(0), u16(dt), u16(dd), u32(crc), u32(data.length), u32(data.length), u16(nm.length), u16(0)));
       parts.push(lh, nm, data);
       cen.push({ nm: nm, crc: crc, len: data.length, off: off });
@@ -2040,6 +2203,7 @@ window.__startApp = function (user) {
           return t;
         });
         S.tasks = S.tasks.filter(function (t) { return t.day !== day; }).concat(fresh);
+        fresh.forEach(function (t) { histAdd(t.name); });
         S.example = false; selId = null; refresh();
         fileMsg('Se cargaron ' + fresh.length + (fresh.length === 1 ? ' tarea' : ' tareas') + ' al ' + dn + '.');
       });
