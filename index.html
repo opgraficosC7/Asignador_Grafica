@@ -333,6 +333,7 @@ body.in .gate { display: none; }
 .hrow { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: var(--surface2); border-radius: 10px; padding: 4px 6px 4px 12px; }
 .hrow span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .pick { width: 100%; }
+.chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--fg); cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 
@@ -443,7 +444,7 @@ body.in .gate { display: none; }
       <h2 id="h-result">Reparto</h2>
       <div class="btns">
         <span id="status" role="status"></span>
-        <button class="btn ghost sm" id="resetPins" type="button" hidden>Volver todo a automático</button>
+        <button class="btn sm" id="resetPins" type="button">Reparto automático</button>
         <button class="btn ghost sm" id="variant" type="button">Otra variante</button>
         <button class="btn sm" id="copy" type="button">Copiar reparto</button>
       </div>
@@ -486,7 +487,7 @@ body.in .gate { display: none; }
 
   <section class="result" id="tlPane" data-pane="timeline" aria-labelledby="h-tl">
     <div class="result-h"><h2 id="h-tl">Línea de tiempo</h2>
-      <div class="btns"><button class="btn ghost sm" id="resetPins2" type="button" hidden>Volver todo a automático</button></div></div>
+      <div class="btns"><button class="btn sm" id="resetPins2" type="button">Reparto automático</button></div></div>
     <div id="tlBody"></div>
   </section>
   </div>
@@ -573,7 +574,7 @@ window.__startApp = function (user) {
       ['Cierre y arqueo', '18:00', '19:30']
     ];
     var tasks = [], id = 1000;
-    for (var d = 0; d < 5; d++) base.forEach(function (b) { tasks.push({ id: id++, day: d, name: b[0], s: toMin(b[1]), e: toMin(b[2]) }); });
+    for (var d = 0; d < 5; d++) base.forEach(function (b) { tasks.push({ id: id++, day: d, name: b[0], s: toMin(b[1]), e: toMin(b[2]), who: [] }); });
     var wd = function (d) { return d < 5; };
     return {
       example: true, seed: 1, nextId: 5000, day: TODAY, rules: { targetH: 8, gapMin: 1 }, history: uniqNames(tasks),
@@ -627,8 +628,10 @@ window.__startApp = function (user) {
       S.day = def.getTime() === mondayOf(new Date()).getTime() ? TODAY : 0;
     }
   })();
+  var LEG_SIG = null;
+  (function () { var before = stable(core(S)); if (upgradeS()) LEG_SIG = before; })();
   var SAMPLE_SIG = null;
-  var CL = { sig: stable(core(S)), timer: null, dirty: false };   /* estado de la sincronización con la nube */
+  var CL = { sig: LEG_SIG || stable(core(S)), timer: null, dirty: false };   /* estado de la sincronización con la nube */
   var addFor = null;   /* persona cuyo formulario "Agregar tarea" está abierto en el reparto */
   var taskSort = 'time', pendingT = false, pendingP = false;
   try { if (localStorage.getItem('asignador-orden') === 'place') taskSort = 'place'; } catch (e) { /* nada */ }
@@ -797,6 +800,58 @@ window.__startApp = function (user) {
     return best;
   }
 
+  /* ---------- asignación ----------
+     Cada tarea guarda a quién está asignada en t.who (ids de personas; puede ser más de una).
+     t.ov[idPersona] = { s, e } permite que una persona haga la tarea en otro horario, sin duplicarla.
+     El reparto automático solo corre cuando se pide ("Reparto automático" / "Otra variante"). */
+  function currentAssign() {
+    var people = S.people.filter(function (p) { return W(p).on; });
+    var onId = {}; people.forEach(function (p) { onId[p.id] = true; });
+    var asg = {}; people.forEach(function (p) { asg[p.id] = []; });
+    var un = [];
+    dayTasks().filter(function (t) { return t.e > t.s; }).forEach(function (t) {
+      var any = false;
+      (t.who || []).forEach(function (pid) {
+        if (!onId[pid]) return;
+        var o = t.ov && t.ov[pid];
+        asg[pid].push(o && o.e > o.s ? Object.assign({}, t, { s: o.s, e: o.e }) : t);
+        any = true;
+      });
+      if (!any) un.push({ t: t, reason: (t.who && t.who.length) ? 'Las personas asignadas no están disponibles ese día.' : 'Todavía no está asignada a nadie.' });
+    });
+    un.sort(function (a, b) { return a.t.s - b.t.s; });
+    return { asg: asg, un: un };
+  }
+  function autoAssign() {
+    var dt = dayTasks();
+    dt.forEach(function (t) { delete t.pin; });
+    var R = solve();
+    dt.forEach(function (t) { t.who = []; delete t.ov; });
+    S.people.forEach(function (p) { (R.asg[p.id] || []).forEach(function (t) { t.who.push(p.id); }); });
+  }
+  /* datos de versiones anteriores: el reparto que se veía pasa a ser asignación guardada y las copias hechas a mano se unen a su tarea */
+  function upgradeS() {
+    if (!S.tasks.some(function (t) { return !Array.isArray(t.who); })) return false;
+    var keep = S.day;
+    for (var d = 0; d < 7; d++) {
+      var dt = S.tasks.filter(function (t) { return t.day === d; });
+      if (!dt.some(function (t) { return !Array.isArray(t.who); })) continue;
+      S.day = d;
+      var R = null;
+      try { if (S.people.some(function (p) { return W(p).on; }) && dt.some(function (t) { return t.e > t.s; })) R = solve(); } catch (e) { R = null; }
+      dt.forEach(function (t) { t.who = []; });
+      if (R) S.people.forEach(function (p) { (R.asg[p.id] || []).forEach(function (t) { t.who.push(p.id); }); });
+      dt.filter(function (t) { return t.man; }).forEach(function (m) {
+        var o = dt.filter(function (t) { return !t.man && t.name === m.name && t.s === m.s && t.e === m.e; })[0];
+        if (o) { m.who.forEach(function (id) { if (o.who.indexOf(id) < 0) o.who.push(id); }); S.tasks.splice(S.tasks.indexOf(m), 1); }
+        else delete m.man;
+      });
+      dt.forEach(function (t) { delete t.pin; });
+    }
+    S.day = keep;
+    return true;
+  }
+
   /* ---------- render: días ---------- */
   function renderDays() {
     $('#weekLabel').textContent = weekLabel();
@@ -839,8 +894,9 @@ window.__startApp = function (user) {
       '<datalist id="mtList">' + cand.map(function (t) { return '<option value="' + esc(t.name) + '">' + esc(span(t) + (t.place ? ' · ' + t.place : '')) + '</option>'; }).join('') + '</datalist>' +
       '<div class="mini-row"><input type="text" class="t24" inputmode="numeric" maxlength="5" placeholder="HH:MM" autocomplete="off" id="mtS" value="' + toStr(from) + '" aria-label="Hora de inicio"><span class="sep">a</span><input type="text" class="t24" inputmode="numeric" maxlength="5" placeholder="HH:MM" autocomplete="off" id="mtE" value="' + toStr(from + 60) + '" aria-label="Hora de fin"></div>' +
       '<input type="text" id="mtP" maxlength="60" placeholder="Lugar (opcional)" aria-label="Lugar de la tarea" autocomplete="off">' +
+      '<p class="count">Si elegís una tarea cargada, se asigna esa misma (no se duplica). Si cambiás la hora, vale solo para esta persona.</p>' +
       '<p class="err" hidden></p>' +
-      '<div class="mini-btns"><button class="btn sm" type="submit">Agregar a ' + esc(p.name) + '</button><button class="btn ghost sm" type="button" data-cancel="1">Cancelar</button></div>' +
+      '<div class="mini-btns"><button class="btn sm" type="submit">Asignar a ' + esc(p.name) + '</button><button class="btn ghost sm" type="button" data-cancel="1">Cancelar</button></div>' +
       '</form></div>';
   }
   /* motivos de no disponibilidad; "Otra" permite escribir uno propio */
@@ -953,14 +1009,13 @@ window.__startApp = function (user) {
   function renderResult() {
     var body = $('#resultBody');
     var dname = dayLow(S.day);
-    $('#resetPins').hidden = !dayTasks().some(function (t) { return typeof t.pin === 'number'; });
     var onPeople = S.people.filter(function (p) { return W(p).on; });
     var valid = dayTasks().filter(function (t) { return t.e > t.s; });
     if (!onPeople.length || !valid.length) {
       body.innerHTML = '<p class="empty">Para ver el reparto del ' + dname + ', cargá al menos una persona disponible y una tarea.</p>';
       $('#tlBody').innerHTML = body.innerHTML; lastText = ''; $('#txt').value = ''; return;
     }
-    var R = solve();
+    var R = currentAssign();
     var html = '';
     var done = valid.length - R.un.length;
     var loads = onPeople.map(function (p) { return (R.asg[p.id] || []).reduce(function (a, t) { return a + t.e - t.s; }, 0); });
@@ -1005,6 +1060,7 @@ window.__startApp = function (user) {
         '</ul><p>Con las personas y horarios de este día no hubo una forma de repartir sin pasar el tope.</p></div>';
     }
 
+    if (!done) html += '<p class="count">Todavía no asignaste ninguna tarea. Usá "+ Agregar tarea" en cada persona, arrastrá en la línea de tiempo, o tocá "Reparto automático".</p>';
     var tlWarn = (html.match(/<div class="warnbox">.*?<\/div>/g) || []).join('');
     var loadOf = {}; onPeople.forEach(function (p, i) { loadOf[p.id] = loads[i]; });
     function spanA(t) { return toStr(t.s) + ' a ' + toStr(t.e) + (t.e >= 1440 ? ' (+1)' : ''); }
@@ -1045,22 +1101,16 @@ window.__startApp = function (user) {
       return { idx: idx, n: Math.max(1, ends.length) };
     }
     function blk(t, row, lo, sp) {
-      var fixed = typeof t.pin === 'number' && (t.pin === -1 || onIds[t.pin]);
-      var cls = 'blk' + (fixed ? ' pinned' : '') + (selId === t.id ? ' sel' : '') + (conf[t.id] ? ' conflict' : '');
+      var cls = 'blk' + (selId === t.id ? ' sel' : '') + (conf[t.id] ? ' conflict' : '');
       return '<button type="button" class="' + cls + '" draggable="true" data-t="' + t.id + '" aria-pressed="' + (selId === t.id) + '" title="' + esc(t.name) + ' (' + span(t) + ')"' +
         ' style="left:' + ((t.s - lo) / sp * 100) + '%;width:' + ((t.e - t.s) / sp * 100) + '%;top:' + (4 + row * 40) + 'px;height:32px">' + esc(t.name) + '</button>';
     }
     function selHtml() {
       var t = selId && valid.filter(function (x) { return x.id === selId; })[0];
       if (!t) return '';
-      var owner = null;
-      onPeople.forEach(function (p) { if ((R.asg[p.id] || []).indexOf(t) >= 0) owner = p; });
-      var opts = onPeople.map(function (p) { return '<option value="' + p.id + '"' + (owner === p ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') +
-        '<option value="none"' + (owner ? '' : ' selected') + '>Sin asignar</option>';
-      var fixed = typeof t.pin === 'number';
-      return '<div class="selpanel"><strong>' + esc(t.name) + '</strong><span class="t">' + span(t) + '</span>' +
-        '<label for="selTo">' + (fixed ? 'Fijada a mano en' : 'Asignada automáticamente a') + '</label><select id="selTo">' + opts + '</select>' +
-        (fixed ? '<button class="btn ghost sm" id="selAuto" type="button">Volver a automático</button>' : '') +
+      var who = t.who || [];
+      return '<div class="selpanel"><strong>' + esc(t.name) + '</strong><span class="t">' + span(t) + '</span><span class="t">Asignada a:</span>' +
+        onPeople.map(function (p) { return '<label class="chk"><input type="checkbox" data-who="' + p.id + '"' + (who.indexOf(p.id) >= 0 ? ' checked' : '') + '> ' + esc(p.name) + '</label>'; }).join('') +
         '<button class="btn ghost sm" id="selClose" type="button">Cerrar</button></div>';
     }
     var lo = Math.floor(Math.min.apply(null, valid.map(function (t) { return t.s; })) / 60) * 60;
@@ -1089,10 +1139,9 @@ window.__startApp = function (user) {
         return '<div class="tl-row" style="--pc: var(--muted)"><div class="tl-name"><span class="dot" style="background:var(--muted)"></span><span>Sin asignar</span></div>' +
           '<div class="lane" data-drop="none" style="height:' + (pk.n * 40 + 8) + 'px">' + blocks + '</div></div>';
       })() + '</div></div>' + selHtml() +
-      '<p class="tl-key">Arrastrá una tarea a otra fila para asignarla a mano, o tocala para elegir la persona. Los bloques con borde completo están fijados a mano y el resto se acomoda alrededor. La franja suave es la disponibilidad de cada persona.</p></div>';
+      '<p class="tl-key">Arrastrá una tarea a otra fila para pasarla a esa persona, o tocala y tildá a quiénes está asignada (puede ser a varias). Arrastrarla a «Sin asignar» se la saca a quien la tenía. La franja suave es la disponibilidad de cada persona.</p></div>';
 
     body.innerHTML = mainHtml; $('#tlBody').innerHTML = html;
-    $('#resetPins2').hidden = $('#resetPins').hidden;
 
     /* texto */
     var out = 'Reparto del ' + dname + '\n';
@@ -1175,7 +1224,7 @@ window.__startApp = function (user) {
     en = fixEnd(s, en);
     histAdd($('#tName').value);
     var name = $('#tName').value.trim() || ('Tarea ' + (dayTasks().length + 1));
-    S.tasks.push({ id: nid(), day: S.day, name: name, s: s, e: en, place: $('#tPlace').value.trim() });
+    S.tasks.push({ id: nid(), day: S.day, name: name, s: s, e: en, place: $('#tPlace').value.trim(), who: [] });
     $('#tName').value = ''; $('#tPlace').value = ''; refresh(); $('#tName').focus();
   });
 
@@ -1191,7 +1240,6 @@ window.__startApp = function (user) {
     var wk = Wedit(p);
     if (act === 'on') {
       wk.on = el.checked;
-      if (!wk.on) dayTasks().forEach(function (t) { if (t.pin === p.id) delete t.pin; });
       refresh();
     }
     else if (act === 'psel') {
@@ -1223,7 +1271,7 @@ window.__startApp = function (user) {
     var wk = act === 'delp' ? W(p) : Wedit(p);
     if (act === 'delp') {
       if (!confirm('¿Quitar a ' + (p.name || 'esta persona') + '? Se borran también su disponibilidad y sus datos de todos los días.')) return;
-      S.tasks.forEach(function (t) { if (t.pin === p.id) delete t.pin; });
+      S.tasks.forEach(function (t) { if (t.who) t.who = t.who.filter(function (x) { return x !== p.id; }); if (t.ov) delete t.ov[p.id]; });
       S.people = S.people.filter(function (x) { return x !== p; }); refresh();
     }
     else if (act === 'addr') {
@@ -1318,7 +1366,7 @@ window.__startApp = function (user) {
     if (!src.length) { $('#copyMsg').textContent = 'Este día no tiene tareas para copiar.'; return; }
     S.tasks = S.tasks.filter(function (t) { return targets.indexOf(t.day) < 0; });
     targets.forEach(function (d) {
-      src.forEach(function (t) { S.tasks.push({ id: nid(), day: d, name: t.name, s: t.s, e: t.e, place: t.place || '' }); });
+      src.forEach(function (t) { var c = { id: nid(), day: d, name: t.name, s: t.s, e: t.e, place: t.place || '', who: (t.who || []).slice() }; if (t.ov) c.ov = clone(t.ov); S.tasks.push(c); });
     });
     S.example = S.example;
     refresh();
@@ -1342,7 +1390,7 @@ window.__startApp = function (user) {
   });
   $('#keepSample').addEventListener('click', function () { S.example = false; refresh(false); });
 
-  $('#variant').addEventListener('click', function () { S.seed++; save(); renderResult(); setStatus('Variante ' + S.seed); });
+  $('#variant').addEventListener('click', function () { runAuto(true); });
 
   var stTimer = null;
   function setStatus(msg) {
@@ -1363,10 +1411,26 @@ window.__startApp = function (user) {
 
   /* asignación manual desde la línea de tiempo */
   var selId = null;
-  function pinTask(id, val) {
+  function setWho(id, pid, on) {
     var t = task(id); if (!t) return;
-    if (val === undefined) delete t.pin; else t.pin = val;
-    refresh(false);
+    var w = (t.who || []).filter(function (x) { return x !== pid; });
+    if (on) w.push(pid); else if (t.ov) delete t.ov[pid];
+    t.who = w; refresh(false);
+  }
+  function moveTask(id, from, to) {
+    var t = task(id); if (!t || from === to) return;
+    var w = (t.who || []).slice(), o = null;
+    if (from !== 'none') { w = w.filter(function (x) { return x !== +from; }); if (t.ov) { o = t.ov[+from]; delete t.ov[+from]; } }
+    if (to !== 'none') { if (w.indexOf(+to) < 0) w.push(+to); if (o) { if (!t.ov) t.ov = {}; t.ov[+to] = o; } }
+    t.who = w; refresh(false);
+  }
+  var dragFrom = 'none';
+  function runAuto(bump) {
+    var dt = dayTasks().filter(function (t) { return t.e > t.s; });
+    if (dt.some(function (t) { return (t.who || []).length; }) && !confirm('Esto reemplaza el reparto actual del ' + dayLow(S.day) + ' por uno automático. ¿Seguir?')) return;
+    if (bump) S.seed++;
+    autoAssign(); selId = null; refresh(false);
+    setStatus(bump ? 'Variante ' + S.seed : 'Reparto automático listo');
   }
   var rb = $('#mainArea'), dragId = null;
   rb.addEventListener('click', function (e) {
@@ -1374,23 +1438,18 @@ window.__startApp = function (user) {
     if (rm) {
       var rid = +rm.dataset.rm, rp = +rm.dataset.pid;
       var rt0 = task(rid), rp0 = person(rp);
-      if (!confirm('¿Quitar la tarea "' + (rt0 ? rt0.name : '') + '"' + (rp0 ? ' a ' + rp0.name : '') + '?')) return;
-      var cur = solve();
-      (cur.asg[rp] || []).forEach(function (t) { if (typeof t.pin !== 'number') t.pin = rp; });   /* el resto de sus tareas no se mueve */
-      var tk = S.tasks.filter(function (t) { return t.id === rid; })[0];
-      if (tk) { if (tk.man) S.tasks = S.tasks.filter(function (t) { return t.id !== rid; }); else tk.pin = -1; }
-      refresh(); return;
+      if (!confirm('¿Sacar la tarea "' + (rt0 ? rt0.name : '') + '"' + (rp0 ? ' a ' + rp0.name : '') + '? Sigue cargada en la pestaña Tareas.')) return;
+      setWho(rid, rp, false); return;
     }
     var ab = e.target.closest('[data-addfor]');
     if (ab) { addFor = +ab.dataset.addfor; renderResult(); var ni = $('#mtN'); if (ni) ni.focus(); return; }
     if (e.target.closest('[data-cancel]')) { addFor = null; renderResult(); return; }
     var b = e.target.closest('.blk');
     if (b) { var id = +b.dataset.t; selId = selId === id ? null : id; renderResult(); return; }
-    if (e.target.closest('#selAuto')) { pinTask(selId); return; }
     if (e.target.closest('#selClose')) { selId = null; renderResult(); }
   });
   rb.addEventListener('change', function (e) {
-    if (e.target.id === 'selTo' && selId) pinTask(selId, e.target.value === 'none' ? -1 : +e.target.value);
+    if (e.target.dataset && e.target.dataset.who && selId) setWho(selId, +e.target.dataset.who, e.target.checked);
   });
   function fillManual(m) { $('#mtN').value = m.name; $('#mtS').value = toStr(m.s); $('#mtE').value = toStr(m.e); $('#mtP').value = m.place || ''; }
   function byName() {
@@ -1412,15 +1471,26 @@ window.__startApp = function (user) {
     var pid = +f.dataset.form, s = toMin($('#mtS').value), en = toMin($('#mtE').value), err = f.querySelector('.err');
     if (isNaN(s) || isNaN(en)) { err.textContent = 'Completá la hora de inicio y la de fin.'; err.hidden = false; return; }
     if (s === en) { err.textContent = 'La hora de fin no puede ser igual a la de inicio.'; err.hidden = false; return; }
-    var name = $('#mtN').value.trim() || ('Tarea ' + (dayTasks().length + 1));
-    /* lo que la persona ya tenía asignado se le fija, para que el reparto no se lo saque */
-    var cur = solve();
-    (cur.asg[pid] || []).forEach(function (t) { if (typeof t.pin !== 'number') t.pin = pid; });
-    S.tasks.push({ id: nid(), day: S.day, name: name, s: s, e: fixEnd(s, en), pin: pid, man: true, place: ($('#mtP').value || '').trim() });
+    var nm = $('#mtN').value.trim(), en2 = fixEnd(s, en);
+    if (!nm) { err.textContent = 'Elegí una tarea de la lista o escribí su nombre.'; err.hidden = false; return; }
+    /* si la tarea ya está cargada en la pestaña Tareas se asigna esa misma (no se duplica); si no existe, se carga ahí */
+    var cands = dayTasks().filter(function (t) { return t.e > t.s && t.name.trim().toLowerCase() === nm.toLowerCase(); });
+    var sel = task(+($('#mtSel') && $('#mtSel').value || 0));
+    var base = cands.filter(function (t) { return t.s === s && t.e === en2; })[0] || (sel && cands.indexOf(sel) >= 0 ? sel : null) || cands[0] || null;
+    if (base) {
+      if (!base.who) base.who = [];
+      if (base.who.indexOf(pid) < 0) base.who.push(pid);
+      if (base.s !== s || base.e !== en2) { if (!base.ov) base.ov = {}; base.ov[pid] = { s: s, e: en2 }; }
+      else if (base.ov) delete base.ov[pid];
+    } else {
+      histAdd(nm);
+      S.tasks.push({ id: nid(), day: S.day, name: nm, s: s, e: en2, place: ($('#mtP').value || '').trim(), who: [pid] });
+    }
     addFor = null; refresh();
   });
   rb.addEventListener('dragstart', function (e) {
     var b = e.target.closest ? e.target.closest('.blk') : null; if (!b) return;
+    var lane = b.closest('[data-drop]'); dragFrom = lane ? lane.dataset.drop : 'none';
     dragId = +b.dataset.t;
     try { e.dataTransfer.setData('text/plain', String(dragId)); e.dataTransfer.effectAllowed = 'move'; } catch (er) {}
     b.classList.add('dragging');
@@ -1442,13 +1512,10 @@ window.__startApp = function (user) {
     if (!l || dragId === null) return;
     e.preventDefault();
     var id = dragId; dragId = null; selId = id;
-    pinTask(id, l.dataset.drop === 'none' ? -1 : +l.dataset.drop);
+    moveTask(id, dragFrom, l.dataset.drop);
   });
   $('#resetPins2').addEventListener('click', function () { $('#resetPins').click(); });
-  $('#resetPins').addEventListener('click', function () {
-    dayTasks().forEach(function (t) { delete t.pin; });
-    selId = null; refresh(false);
-  });
+  $('#resetPins').addEventListener('click', function () { runAuto(false); });
 
   var tH = $('#targetH'), gM = $('#gapMin');
   tH.value = S.rules.targetH; gM.value = S.rules.gapMin;
@@ -1510,7 +1577,7 @@ window.__startApp = function (user) {
     });
   }
   function applyData(d) {
-    S.rules = d.rules; S.people = d.people; S.tasks = d.tasks; S.history = d.history; S.example = false; selId = null;
+    S.rules = d.rules; S.people = d.people; S.tasks = d.tasks; S.history = d.history; S.example = false; selId = null; upgradeS();
     tH.value = S.rules.targetH; gM.value = S.rules.gapMin; $('#pdfTitle').value = S.rules.title || '';
     refresh();
   }
@@ -1623,6 +1690,7 @@ window.__startApp = function (user) {
     S.rules = m.rules; S.people = m.people; S.tasks = m.tasks; S.history = m.history; S.example = false; S._ts = d.ts || 0;
     selId = null; addFor = null;
     CL.sig = stable(core(S)); CL.dirty = false;
+    upgradeS();
     tH.value = S.rules.targetH; gM.value = S.rules.gapMin; $('#pdfTitle').value = S.rules.title || '';
     refresh();
   }
@@ -1702,7 +1770,7 @@ window.__startApp = function (user) {
     try {
       var valid = dayTasks().filter(function (t) { return t.e > t.s; });
       var onCount = S.people.filter(function (p) { return W(p).on; }).length;
-      var R = onCount && valid.length ? solve() : { asg: {}, un: [] };
+      var R = onCount && valid.length ? currentAssign() : { asg: {}, un: [] };
       return {
         day: d, tasks: valid.length, onCount: onCount, title: (S.rules.title || '').trim(),
         people: S.people.map(function (p) {
@@ -2088,8 +2156,8 @@ window.__startApp = function (user) {
       tareas: S.tasks.filter(function (t) { return t.day === d; }).sort(function (a, b) { return a.s - b.s || a.e - b.e; }).map(function (t) {
         var o = { nombre: t.name, inicio: toStr(t.s), fin: toStr(t.e) };
         if (t.place) o.lugar = t.place;
-        if (t.pin === -1) o.fuera_del_reparto = true;
-        else if (typeof t.pin === 'number') { var p = person(t.pin); if (p) o.fijada_a = p.name; }
+        var ns = (t.who || []).map(function (id) { var p = person(id); return p ? p.name : null; }).filter(Boolean);
+        if (ns.length) o.asignada_a = ns;
         return o;
       })
     };
@@ -2122,7 +2190,7 @@ window.__startApp = function (user) {
     o.tareas.forEach(function (t, i) {
       var s = toMin(t && t.inicio), e = toMin(t && t.fin);
       if (isNaN(s) || isNaN(e) || s === e) return;
-      out.push({ name: String(t.nombre || '').trim() || ('Tarea ' + (i + 1)), s: s, e: fixEnd(s, e), lugar: String(t.lugar || '').trim().slice(0, 60), fijada: t.fijada_a ? String(t.fijada_a) : null, fuera: t.fuera_del_reparto === true });
+      out.push({ name: String(t.nombre || '').trim() || ('Tarea ' + (i + 1)), s: s, e: fixEnd(s, e), lugar: String(t.lugar || '').trim().slice(0, 60), quienes: (Array.isArray(t.asignada_a) ? t.asignada_a : (t.fijada_a ? [t.fijada_a] : [])).map(String) });
     });
     return out;
   }
@@ -2174,10 +2242,9 @@ window.__startApp = function (user) {
         list.forEach(function (p) { var k = p.name.toLowerCase(); if (!(k in byName)) byName[k] = p.id; });
         S.people = list;
         S.tasks.forEach(function (t) {
-          if (typeof t.pin === 'number' && t.pin > 0) {
-            var nm = oldName[t.pin];
-            if (nm && byName[nm]) t.pin = byName[nm]; else delete t.pin;
-          }
+          var nw = [], nov = {};
+          (t.who || []).forEach(function (id) { var nm = oldName[id], nid2 = nm && byName[nm]; if (nid2) { nw.push(nid2); if (t.ov && t.ov[id]) nov[nid2] = t.ov[id]; } });
+          t.who = nw; if (t.ov) { if (Object.keys(nov).length) t.ov = nov; else delete t.ov; }
         });
         S.example = false; selId = null; refresh();
         fileMsg('Se cargaron ' + list.length + (list.length === 1 ? ' persona.' : ' personas.'));
@@ -2195,11 +2262,11 @@ window.__startApp = function (user) {
         var fresh = rows.map(function (r) {
           var t = { id: nid(), day: day, name: r.name, s: r.s, e: r.e };
           if (r.lugar) t.place = r.lugar;
-          if (r.fuera) t.pin = -1;
-          else if (r.fijada) {
-            var q = S.people.filter(function (p) { return p.name.toLowerCase() === r.fijada.toLowerCase(); })[0];
-            if (q) t.pin = q.id;
-          }
+          t.who = [];
+          r.quienes.forEach(function (nm) {
+            var q = S.people.filter(function (p) { return p.name.toLowerCase() === nm.toLowerCase(); })[0];
+            if (q && t.who.indexOf(q.id) < 0) t.who.push(q.id);
+          });
           return t;
         });
         S.tasks = S.tasks.filter(function (t) { return t.day !== day; }).concat(fresh);
