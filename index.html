@@ -282,6 +282,7 @@ textarea { width: 100%; min-height: 160px; margin-top: 10px; background: var(--s
 #mainArea[data-tab="tasks"] > [data-pane="tasks"],
 #mainArea[data-tab="result"] > [data-pane="result"],
 #mainArea[data-tab="history"] > [data-pane="history"],
+#mainArea[data-tab="send"] > [data-pane="send"],
 #mainArea[data-tab="timeline"] > [data-pane="timeline"] { display: flex; }
 #tlPane { flex-direction: column; gap: 16px; }
 #people { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); gap: 12px; align-items: start; }
@@ -334,6 +335,15 @@ body.in .gate { display: none; }
 .hrow span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .pick { width: 100%; }
 .chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--fg); cursor: pointer; }
+.hzscope { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.hztbl { overflow-x: auto; }
+.hztbl table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.hztbl th, .hztbl td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.hztbl th { font-family: var(--f-mono); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+.hztbl tr.st-new td:last-child { color: #15803d; font-weight: 600; }
+.hztbl tr.st-over td:last-child { color: var(--warn); font-weight: 600; }
+.hztbl tr.st-bad td:last-child { color: var(--bad); }
+.hztbl tr.st-same, .hztbl tr.st-skip { color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 
@@ -368,6 +378,7 @@ body.in .gate { display: none; }
 
   <div class="weeknav">
     <button class="btn ghost sm" id="weekPrev" type="button">‹ Semana anterior</button>
+    <button class="btn sm" id="weekToday" type="button">Hoy</button>
     <strong id="weekLabel" role="status"></strong>
     <button class="btn ghost sm" id="weekNext" type="button">Semana siguiente ›</button>
     <label class="wk-pick" for="weekPick">Ir a la fecha <input type="date" id="weekPick"></label>
@@ -380,6 +391,7 @@ body.in .gate { display: none; }
     <button type="button" role="tab" data-tab="result" aria-selected="true">Reparto</button>
     <button type="button" role="tab" data-tab="timeline" aria-selected="false">Línea de tiempo</button>
     <button type="button" role="tab" data-tab="history" aria-selected="false">Histórico <span class="bd" id="bdH"></span></button>
+    <button type="button" role="tab" data-tab="send" aria-selected="false">Enviar a Horarios</button>
     <span class="tabdate" id="tabDate" aria-live="polite"></span>
   </nav>
 
@@ -432,6 +444,12 @@ body.in .gate { display: none; }
       </div>
     </div>
     </section>
+
+  <section class="panel" data-pane="send" aria-labelledby="h-send">
+    <div class="panel-h"><h2 id="h-send">Enviar a Horarios</h2></div>
+    <p class="count">Pasa a la app Horarios la franja horaria de cada persona (como turno, con entrada y salida) y sus leyendas (franco, licencia, etc.) como estado. Antes de escribir nada ves una vista previa y elegís qué enviar.</p>
+    <div class="stack" id="sendBody"></div>
+  </section>
 
   <section class="panel" data-pane="history" aria-labelledby="h-hist">
     <div class="panel-h"><h2 id="h-hist">Histórico de tareas</h2><span class="count" id="histCount"></span></div>
@@ -514,6 +532,7 @@ body.in .gate { display: none; }
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script src="firebase-config.js"></script>
+<script src="horarios-config.js"></script>
 <script>
 window.__startApp = function (user) {
   var KEY = 'asignador-tareas-v1:' + user.uid;   /* cada cuenta tiene su copia local */
@@ -900,7 +919,7 @@ window.__startApp = function (user) {
       '</form></div>';
   }
   /* motivos de no disponibilidad; "Otra" permite escribir uno propio */
-  var LEGENDS = ['FRANCO COMPENSATORIO', 'FRANCO SEMANAL', 'FERIADO', 'LICENCIA ANUAL', 'LICENCIA MEDICA', 'COMISION EXTERIOR'];
+  var LEGENDS = ['FRANCO SEMANAL', 'FRANCO COMPENSATORIO', 'FERIADO', 'ASUETO', 'DIA NO LABORABLE', 'LICENCIA ANUAL', 'LICENCIA MEDICA', 'COMISION', 'EXTERIOR', 'ENFERMO'];
   var customOpen = {};
   function legendRow(p, wk) {
     var key = p.id + '_' + S.day, note = wk.note || '';
@@ -930,7 +949,7 @@ window.__startApp = function (user) {
           (bad ? '<span class="hint">El fin no puede ser igual al inicio.</span>' : '') + '</div>';
       }).join('');
       rows = wk.ranges.length
-        ? '<p class="plus">Solo toma tareas que empiecen y terminen dentro de:</p>' + rows
+        ? '<p class="plus">Solo toma tareas que empiecen y terminen dentro de:</p>' + rows + (wk.ranges.length > 1 ? '<p class="hint">Hay más de una franja: Horarios admite una sola por día. Dejá solo una.</p>' : '')
         : '<p class="plus">Sin restricción horaria: puede tomar tareas a cualquier hora.</p>';
       return '<article class="person' + (wk.on ? '' : ' off') + '" style="--pc: var(--p' + (p.color % NCOL) + ')">' +
         '<div class="p-head"><span class="dot"></span>' +
@@ -939,7 +958,7 @@ window.__startApp = function (user) {
         '<label class="sw"><input type="checkbox" data-act="on" data-id="' + p.id + '"' + (wk.on ? ' checked' : '') + '><span>' + (wk.on ? 'Disponible' : 'No disponible') + '</span></label>' +
         '<button class="x" type="button" data-act="delp" data-id="' + p.id + '" aria-label="Quitar a ' + esc(p.name) + '">×</button></div>' +
         (wk.on ? '' : legendRow(p, wk)) +
-        '<div class="ranges">' + rows + '<div class="acts"><button class="link" type="button" data-act="addr" data-id="' + p.id + '">' + (wk.ranges.length ? '+ Agregar franja horaria' : '+ Limitar a un horario') + '</button>' +
+        '<div class="ranges">' + rows + '<div class="acts">' + (wk.ranges.length ? '' : '<button class="link" type="button" data-act="addr" data-id="' + p.id + '">+ Limitar a un horario</button>') +
         '<button class="link" type="button" data-act="allw" data-id="' + p.id + '">Usar este horario todos los días</button>' +
         '<button class="link" type="button" data-act="allwk" data-id="' + p.id + '">Usar toda la semana</button>' +
         '<button class="link" type="button" data-act="base" data-id="' + p.id + '">Usar como base de todas las semanas</button></div></div>' +
@@ -1167,6 +1186,7 @@ window.__startApp = function (user) {
     mainEl.dataset.tab = name;
     Array.prototype.forEach.call(tabsEl.querySelectorAll('button'), function (b) { b.setAttribute('aria-selected', String(b.dataset.tab === name)); });
     try { localStorage.setItem('asignador-tab', name); } catch (e) { /* sin almacenamiento */ }
+    if (name === 'send' && HZ) renderSend();
   }
   tabsEl.addEventListener('click', function (e) { var b = e.target.closest('button[data-tab]'); if (b) showTab(b.dataset.tab); });
   tabsEl.addEventListener('keydown', function (e) {
@@ -1174,13 +1194,14 @@ window.__startApp = function (user) {
     var bs = Array.prototype.slice.call(tabsEl.querySelectorAll('button')), i = bs.indexOf(document.activeElement);
     if (i < 0) return; var n = bs[(i + (e.key === 'ArrowRight' ? 1 : bs.length - 1)) % bs.length]; n.focus(); showTab(n.dataset.tab);
   });
-  (function () { var t = 'result'; try { t = localStorage.getItem('asignador-tab') || 'result'; } catch (e) { /* nada */ } if (!/^(people|tasks|result|timeline|history)$/.test(t)) t = 'result'; showTab(t); })();
+  (function () { var t = 'result'; try { t = localStorage.getItem('asignador-tab') || 'result'; } catch (e) { /* nada */ } if (!/^(people|tasks|result|timeline|history|send)$/.test(t)) t = 'result'; showTab(t); })();
   function refresh(lists) {
     save();
     renderDays();
     if (lists !== false) { renderPeople(); renderTasks(); }
     renderResult();
     renderHistory();
+    if (mainEl.dataset.tab === 'send' && HZ) renderSend();
     $('#bdP').textContent = S.people.length; $('#bdT').textContent = dayTasks().length;
     $('#note').hidden = !S.example;
   }
@@ -1194,6 +1215,7 @@ window.__startApp = function (user) {
     if (typeof day === 'number') S.day = day;
     selId = null; addFor = null; $('#copyMsg').textContent = ''; $('#taskErr').hidden = true; refresh();
   }
+  $('#weekToday').addEventListener('click', function () { var t = new Date(); goWeek(mondayOf(t), (t.getDay() + 6) % 7); });
   $('#weekPrev').addEventListener('click', function () { var m = weekMonday(); m.setDate(m.getDate() - 7); goWeek(m); });
   $('#weekNext').addEventListener('click', function () { var m = weekMonday(); m.setDate(m.getDate() + 7); goWeek(m); });
   $('#weekPick').addEventListener('change', function (e) {
@@ -2120,6 +2142,210 @@ window.__startApp = function (user) {
     pdfBusy = false;
   }
   $('#xlsBtn').addEventListener('click', exportXlsx);
+
+
+  /* ---------- enviar a Horarios ----------
+     Las dos apps usan proyectos de Firebase distintos: acá se abre una segunda conexión (la "horarios")
+     con la cuenta de un administrador de Horarios y se escribe donde Horarios guarda sus datos:
+     meses/AAAA-MM (campo p.<persona>.<DD>) y la copia propios/<persona>/meses/AAAA-MM (campo d.<DD>). */
+  var HZ = { scope: 'week', from: '', to: '', replace: false, showSkip: false, rows: null, H: null, warn: [], msg: '', bad: false, busy: false, user: null, admin: null };
+  var HZ_EQ = {   /* leyenda del Asignador -> estado de Horarios */
+    'franco semanal': 'Franco semanal', 'franco compensatorio': 'Compensatorio Tomado', 'feriado': 'Feriado', 'asueto': 'Asueto',
+    'dia no laborable': 'Día no laborable', 'licencia anual': 'Vacaciones', 'licencia medica': 'Licencia Médica',
+    'comision': 'Comisión', 'comision exterior': 'Comisión Exterior', 'exterior': 'Exterior', 'enfermo': 'Enfermo'
+  };
+  function nrm(s) { return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim(); }
+  function hzCfg() { var c = window.HORARIOS_CONFIG; return c && c.apiKey && !/PEGAR/.test(c.apiKey) ? c : null; }
+  var HZ_LIVE = !!hzCfg();
+  function hzApp() { var a = firebase.apps.filter(function (x) { return x.name === 'horarios'; })[0]; return a || firebase.initializeApp(hzCfg(), 'horarios'); }
+  function hzDb() { return hzApp().firestore(); }
+  async function hzCheckAdmin(u) {
+    var mail = String(u.email || '').toLowerCase();
+    try { var s = await hzDb().doc('usuarios/' + mail).get(); HZ.admin = !!(s.exists && s.data().rol === 'admin' && s.data().uid === u.uid); }
+    catch (e) { HZ.admin = false; }
+  }
+  if (HZ_LIVE) {
+    try { hzApp().auth().onAuthStateChanged(function (u) { HZ.user = u; HZ.admin = null; if (u) hzCheckAdmin(u).then(renderSend); else renderSend(); }); }
+    catch (e) { HZ_LIVE = false; }
+  }
+
+  function availFor(p, dt) { var k = isoOf(mondayOf(dt)), arr = (p.over && p.over[k]) || p.week; return arr[(dt.getDay() + 6) % 7]; }
+  function hzDates() {
+    var out = [], a, b;
+    if (HZ.scope === 'day') { out.push(dayDate(S.day)); return out; }
+    if (HZ.scope === 'week') { for (var i = 0; i < 7; i++) out.push(dayDate(i)); return out; }
+    a = parseIso(HZ.from); b = parseIso(HZ.to);
+    if (!a || !b) throw new Error('Completá las dos fechas del rango.');
+    if (b < a) throw new Error('"Hasta" no puede ser anterior a "Desde".');
+    for (var d = a; d <= b && out.length <= 62; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) out.push(d);
+    if (out.length > 62) throw new Error('El rango no puede superar los 62 días.');
+    return out;
+  }
+  function hzEstName(H, id) { var e = H.estados.filter(function (x) { return x.id === id; })[0]; return e ? e.nombre : id; }
+  function hzDesc(H, v) { return v ? (v.t === 'turno' ? 'Turno ' + v.a + ' – ' + v.b : hzEstName(H, v.t) + (v.a ? ' ' + v.a + ' – ' + v.b : '') + (v.n ? ' · ' + v.n : '')) : ''; }
+  function hzBuild(H, dates) {
+    var rows = [], warn = [], hp = {}, estId = function (name) { var e = H.estados.filter(function (x) { return nrm(x.nombre) === nrm(name); })[0]; if (!e && nrm(name) === 'comision') e = H.estados.filter(function (x) { return nrm(x.nombre) === 'comision exterior'; })[0]; return e ? e.id : null; };
+    S.people.forEach(function (p) {
+      var m = H.personas.filter(function (x) { return nrm(x.nombre) === nrm(p.name); })[0];
+      if (m) hp[p.id] = m; else warn.push(p.name);
+    });
+    var hasTurno = H.estados.some(function (e) { return e.id === 'turno'; });
+    dates.forEach(function (dt) {
+      var iso = isoOf(dt);
+      S.people.forEach(function (p) {
+        var h = hp[p.id]; if (!h) return;
+        var a = availFor(p, dt), want = null, why = '', skip = false;
+        if (!a.on) {
+          var note = String(a.note || '').trim();
+          if (!note) why = 'No disponible y sin leyenda';
+          else {
+            var target = HZ_EQ[nrm(note)], id = target && estId(target);
+            if (!target) why = 'La leyenda «' + note + '» no tiene equivalente en Horarios';
+            else if (!id) why = 'En Horarios no existe el estado «' + target + '»';
+            else want = { t: id };
+          }
+        } else {
+          var rs = a.ranges.filter(function (r) { return r.e > r.s; });
+          if (!rs.length) skip = true;
+          else if (rs.length > 1) why = 'Franjas partidas: Horarios admite una sola';
+          else if (!hasTurno) why = 'En Horarios no existe el estado «Turno»';
+          else want = { t: 'turno', a: toStr(rs[0].s), b: toStr(rs[0].e) };
+        }
+        var mo = iso.slice(0, 7), dd = iso.slice(8), cur = (H.M[mo] && H.M[mo][h.id] && H.M[mo][h.id][dd]) || null, st;
+        if (!want) st = skip ? 'skip' : 'bad';
+        else if (!cur) st = 'new';
+        else if (cur.t === want.t && (want.t !== 'turno' || (cur.a === want.a && cur.b === want.b))) st = 'same';
+        else st = 'over';
+        rows.push({ date: iso, month: mo, dd: dd, pname: p.name, hid: h.id, want: want, cur: cur, st: st, why: why, send: st === 'new' || (st === 'over' && HZ.replace) });
+      });
+    });
+    return { rows: rows, warn: warn };
+  }
+  function hzDemoData(dates) {
+    var names = S.people.map(function (p) { return p.name; });
+    if (names.length >= 3) names.pop();   /* en la demo falta una persona, para mostrar ese aviso */
+    var est = ['Franco semanal', 'Compensatorio Tomado', 'Feriado', 'Asueto', 'Día no laborable', 'Vacaciones', 'Licencia Médica', 'Comisión Exterior', 'Exterior', 'Enfermo'].map(function (n, i) { return { id: 'e' + i, nombre: n }; });
+    var H = { personas: names.map(function (n, i) { return { id: 'd' + i, nombre: n }; }), estados: [{ id: 'turno', nombre: 'Turno' }].concat(est), M: {} };
+    var first = hzBuild(H, dates).rows.filter(function (r) { return r.want; });
+    first.forEach(function (r, i) {   /* algo ya cargado en la "Horarios" simulada */
+      var cell = i % 7 === 1 ? { t: 'turno', a: '10:00', b: '18:00' } : i % 7 === 3 ? { t: r.want.t, a: r.want.a, b: r.want.b } : i % 7 === 5 ? { t: 'e5' } : null;
+      if (!cell) return;
+      if (!cell.a) delete cell.a; if (!cell.b) delete cell.b;
+      H.M[r.month] = H.M[r.month] || {}; H.M[r.month][r.hid] = H.M[r.month][r.hid] || {}; H.M[r.month][r.hid][r.dd] = cell;
+    });
+    return H;
+  }
+  async function hzRead(dates) {
+    var hd = hzDb(), cs = await hd.doc('config/app').get();
+    if (!cs.exists) throw new Error('Horarios todavía no tiene datos cargados.');
+    var C = cs.data(), M = {}, months = [];
+    dates.forEach(function (d) { var m = isoOf(d).slice(0, 7); if (months.indexOf(m) < 0) months.push(m); });
+    for (var i = 0; i < months.length; i++) { var ms = await hd.doc('meses/' + months[i]).get(); M[months[i]] = ms.exists ? (ms.data().p || {}) : {}; }
+    return { personas: C.personas || [], estados: C.estados || [], M: M };
+  }
+  async function hzPreview() {
+    HZ.msg = ''; HZ.bad = false;
+    try {
+      var dates = hzDates();
+      HZ.busy = true; renderSend();
+      HZ.H = HZ_LIVE ? await hzRead(dates) : hzDemoData(dates);
+      var r = hzBuild(HZ.H, dates); HZ.rows = r.rows; HZ.warn = r.warn;
+    } catch (e) { HZ.rows = null; HZ.msg = e && e.message ? e.message : 'No se pudo leer Horarios.'; HZ.bad = true; }
+    HZ.busy = false; renderSend();
+  }
+  async function hzWrite(list) {
+    var hd = hzDb(), FP = firebase.firestore.FieldPath, byMonth = {};
+    list.forEach(function (r) { (byMonth[r.month] = byMonth[r.month] || []).push(r); });
+    for (var m in byMonth) {
+      var rs = byMonth[m], b = hd.batch();
+      var put = async function (ref, top, cells) {   /* reemplaza solo esas celdas; si el documento no existe lo crea sin pisar nada */
+        var snap = await ref.get();
+        if (snap.exists) {
+          var args = [ref]; cells.forEach(function (c) { args.push(new FP(top, c.id, c.dd), c.v); });
+          b.update.apply(b, args);
+        } else {
+          var nested = {}; cells.forEach(function (c) { (nested[c.id] = nested[c.id] || {})[c.dd] = c.v; });
+          b.set(ref, { p: nested }, { merge: true });
+        }
+      };
+      await put(hd.doc('meses/' + m), 'p', rs.map(function (r) { return { id: r.hid, dd: r.dd, v: r.want }; }));
+      var pids = []; rs.forEach(function (r) { if (pids.indexOf(r.hid) < 0) pids.push(r.hid); });
+      for (var i = 0; i < pids.length; i++) {
+        var ref = hd.doc('propios/' + pids[i] + '/meses/' + m), snap = await ref.get(), mine = rs.filter(function (r) { return r.hid === pids[i]; });
+        if (snap.exists) { var a2 = [ref]; mine.forEach(function (r) { a2.push(new FP('d', r.dd), r.want); }); b.update.apply(b, a2); }
+        else { var d2 = {}; mine.forEach(function (r) { d2[r.dd] = r.want; }); b.set(ref, { d: d2 }, { merge: true }); }
+      }
+      await b.commit();
+    }
+  }
+  async function hzSend() {
+    var list = (HZ.rows || []).filter(function (r) { return r.send && (r.st === 'new' || r.st === 'over'); });
+    if (!list.length) return;
+    var over = list.filter(function (r) { return r.st === 'over'; }).length;
+    if (!confirm('Se van a enviar ' + list.length + ' celdas a Horarios' + (over ? ' (' + over + ' reemplazan lo que ya había)' : '') + '. ¿Seguir?')) return;
+    HZ.busy = true; HZ.msg = ''; renderSend();
+    try {
+      if (!HZ_LIVE) { HZ.msg = 'Demostración: no se escribió nada. En la versión conectada se enviarían ' + list.length + ' celdas.'; HZ.bad = false; }
+      else { await hzWrite(list); HZ.msg = 'Listo: se enviaron ' + list.length + ' celdas a Horarios.'; HZ.bad = false; HZ.busy = false; await hzPreview(); return; }
+    } catch (e) { HZ.msg = 'No se pudo enviar: ' + (e && (e.message || e.code) || e); HZ.bad = true; }
+    HZ.busy = false; renderSend();
+  }
+  var HZ_ST = { 'new': 'Nuevo', over: 'Reemplaza', same: 'Ya está igual', bad: 'No se puede enviar', skip: 'Se saltea' };
+  function renderSend() {
+    var box = $('#sendBody'); if (!box) return;
+    var h = '', ok = !HZ_LIVE || HZ.admin === true;
+    if (!HZ.from) HZ.from = HZ.to = isoOf(dayDate(S.day));
+    if (!HZ_LIVE) h += '<div class="note"><p><strong>Modo demostración.</strong> Horarios está simulado y no se escribe nada. Para conectar con el Horarios real completá <code>horarios-config.js</code> (ver README).</p></div>';
+    else if (!HZ.user) h += '<div class="note"><p>Para enviar hace falta ingresar a Horarios con la cuenta de un administrador.</p><div class="btns"><button class="btn sm" type="button" data-hz="conn">Conectar con Horarios</button></div></div>';
+    else if (HZ.admin === null) h += '<p class="count">Verificando la cuenta en Horarios…</p>';
+    else if (!HZ.admin) h += '<div class="warnbox"><h3>Esa cuenta no puede enviar</h3><p>' + esc(HZ.user.email || '') + ' no figura como administrador en Horarios. Ingresá primero a Horarios con esa cuenta, o usá otra.</p><div class="btns"><button class="btn ghost sm" type="button" data-hz="disc">Cambiar de cuenta</button></div></div>';
+    else h += '<p class="count">Conectado a Horarios como ' + esc(HZ.user.email || '') + ' (administrador). <button class="link" type="button" data-hz="disc">Desconectar</button></p>';
+    h += '<div class="hzscope"><span class="count">Qué enviar</span>' +
+      [['day', 'Un día: ' + dayLow(S.day)], ['week', 'La ' + weekLabel().toLowerCase()], ['range', 'Un rango de fechas']].map(function (o) {
+        return '<label class="chk"><input type="radio" name="hzScope" value="' + o[0] + '"' + (HZ.scope === o[0] ? ' checked' : '') + '> ' + esc(o[1]) + '</label>';
+      }).join('') +
+      (HZ.scope === 'range' ? '<span class="chk">Desde <input type="date" id="hzFrom" value="' + esc(HZ.from) + '"> hasta <input type="date" id="hzTo" value="' + esc(HZ.to) + '"></span>' : '') +
+      '<button class="btn sm" type="button" data-hz="prev"' + (HZ.busy || !ok ? ' disabled' : '') + '>' + (HZ.busy ? 'Un momento…' : 'Ver vista previa') + '</button></div>';
+    if (HZ.msg) h += '<p class="' + (HZ.bad ? 'err' : 'fmsg') + '" role="status">' + esc(HZ.msg) + '</p>';
+    if (HZ.rows) {
+      var c = { 'new': 0, over: 0, same: 0, bad: 0, skip: 0 }; HZ.rows.forEach(function (r) { c[r.st]++; });
+      var n = HZ.rows.filter(function (r) { return r.send && (r.st === 'new' || r.st === 'over'); }).length;
+      if (HZ.warn.length) h += '<div class="warnbox"><h3>Personas que no están en Horarios (no se envían)</h3><p>' + HZ.warn.map(esc).join(', ') + '. Revisá que el nombre sea igual en las dos apps.</p></div>';
+      h += '<p class="sum"><strong>' + c['new'] + '</strong> nuevos · <strong>' + c.over + '</strong> reemplazan algo ya cargado · <strong>' + c.same + '</strong> ya están igual · <strong>' + c.bad + '</strong> no se pueden convertir · <strong>' + c.skip + '</strong> se saltean (sin franja horaria)</p>';
+      h += '<div class="hzscope"><span class="count">Si ya hay algo cargado en Horarios</span>' +
+        '<label class="chk"><input type="radio" name="hzRep" value="0"' + (HZ.replace ? '' : ' checked') + '> Respetarlo</label>' +
+        '<label class="chk"><input type="radio" name="hzRep" value="1"' + (HZ.replace ? ' checked' : '') + '> Reemplazarlo</label>' +
+        '<label class="chk"><input type="checkbox" id="hzSkip"' + (HZ.showSkip ? ' checked' : '') + '> Mostrar también los que se saltean</label></div>';
+      var vis = HZ.rows.filter(function (r) { return HZ.showSkip || r.st !== 'skip'; });
+      h += vis.length ? '<div class="hztbl"><table><thead><tr><th></th><th>Fecha</th><th>Persona</th><th>Se enviará</th><th>Hoy en Horarios</th><th>Estado</th></tr></thead><tbody>' +
+        vis.map(function (r) {
+          var i = HZ.rows.indexOf(r), can = r.st === 'new' || r.st === 'over', dt = parseIso(r.date);
+          return '<tr class="st-' + r.st + '"><td>' + (can ? '<input type="checkbox" data-hzrow="' + i + '"' + (r.send ? ' checked' : '') + ' aria-label="Enviar">' : '') + '</td>' +
+            '<td>' + esc(SHORT[(dt.getDay() + 6) % 7] + ' ' + dt.getDate() + '/' + (dt.getMonth() + 1)) + '</td><td>' + esc(r.pname) + '</td>' +
+            '<td>' + esc(r.want ? hzDesc(HZ.H, r.want) : '—') + '</td><td>' + esc(r.cur ? hzDesc(HZ.H, r.cur) : 'vacío') + '</td>' +
+            '<td>' + esc(HZ_ST[r.st] + (r.why ? ': ' + r.why : '')) + '</td></tr>';
+        }).join('') + '</tbody></table></div>' : '<p class="empty">No hay nada para mostrar en ese período.</p>';
+      h += '<div class="hzscope"><button class="btn" type="button" data-hz="send"' + (n && !HZ.busy && ok ? '' : ' disabled') + '>Enviar ' + n + (n === 1 ? ' celda' : ' celdas') + ' a Horarios</button></div>';
+    }
+    box.innerHTML = h;
+  }
+  $('#sendBody').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-hz]'); if (!b) return;
+    var a = b.dataset.hz;
+    if (a === 'prev') hzPreview();
+    else if (a === 'send') hzSend();
+    else if (a === 'conn') hzApp().auth().signInWithPopup(new firebase.auth.GoogleAuthProvider()).catch(function (er) { HZ.msg = er && er.code === 'auth/unauthorized-domain' ? 'Este sitio no está autorizado en el Firebase de Horarios (Authentication > Settings > Authorized domains).' : (er && er.code === 'auth/popup-closed-by-user' ? '' : 'No se pudo ingresar a Horarios.'); HZ.bad = !!HZ.msg; renderSend(); });
+    else if (a === 'disc') { hzApp().auth().signOut(); HZ.rows = null; }
+  });
+  $('#sendBody').addEventListener('change', function (e) {
+    var el = e.target;
+    if (el.name === 'hzScope') { HZ.scope = el.value; HZ.rows = null; HZ.msg = ''; renderSend(); }
+    else if (el.id === 'hzFrom') { HZ.from = el.value; HZ.rows = null; }
+    else if (el.id === 'hzTo') { HZ.to = el.value; HZ.rows = null; }
+    else if (el.name === 'hzRep') { HZ.replace = el.value === '1'; (HZ.rows || []).forEach(function (r) { if (r.st === 'over') r.send = HZ.replace; }); renderSend(); }
+    else if (el.id === 'hzSkip') { HZ.showSkip = el.checked; renderSend(); }
+    else if (el.dataset.hzrow !== undefined) { HZ.rows[+el.dataset.hzrow].send = el.checked; renderSend(); }
+  });
 
 
   /* ---------- archivos ---------- */
