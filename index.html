@@ -271,7 +271,7 @@ textarea { width: 100%; min-height: 160px; margin-top: 10px; background: var(--s
 
 /* ---- pestañas ---- */
 .tabs { display: flex; gap: 4px; border-bottom: 2px solid var(--line); position: sticky; top: 0; z-index: 5; background: var(--bg); padding-top: 6px; }
-.tabs { overflow-x: auto; scrollbar-width: thin; }
+.tabs { flex-wrap: wrap; row-gap: 0; }
 .tabs button { white-space: nowrap; flex: none; appearance: none; border: 0; background: none; cursor: pointer; font: inherit; font-family: var(--f-display); font-weight: 700; font-size: 16px; color: var(--muted); padding: 10px 18px; border-radius: 10px 10px 0 0; margin-bottom: -2px; border-bottom: 3px solid transparent; display: inline-flex; align-items: center; gap: 8px; }
 .tabs button:hover { color: var(--fg); background: var(--surface2); }
 .tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--focus); background: var(--surface); }
@@ -307,7 +307,7 @@ textarea { width: 100%; min-height: 160px; margin-top: 10px; background: var(--s
 .pcard.off .legend-text { font-size: 19px; }
 .pcard .addrow .link { font-size: 13px; }
 :root[data-theme="dark"] .pcard { color: #131A26; }
-@media (max-width: 760px) { .cards { grid-template-columns: 1fr; } .tabs button { padding: 10px 11px; font-size: 14px; } .sheet-h .st { font-size: 22px; } .sheet-h .sd { font-size: 17px; } }
+@media (max-width: 760px) { .tabs { position: static; } .tabdate { margin-left: 0; width: 100%; text-align: right; padding: 4px 2px; font-size: 14px; } .cards { grid-template-columns: 1fr; } .tabs button { padding: 10px 11px; font-size: 14px; } .sheet-h .st { font-size: 22px; } .sheet-h .sd { font-size: 17px; } }
 
 /* ---- acceso con Google ---- */
 body:not(.in) .wrap { display: none; }
@@ -323,8 +323,7 @@ body.in .gate { display: none; }
 .userbar span { overflow-wrap: anywhere; }
 /* ---- 24 hs, fecha fija, orden, histórico ---- */
 .t24 { width: 76px; text-align: center; font-family: var(--f-mono); font-size: 14px; padding: 6px 8px; }
-.tabdate { margin-left: auto; position: sticky; right: 0; flex: none; align-self: center; white-space: nowrap; font-family: var(--f-display); font-weight: 700; font-size: 15px; background: var(--bg); padding: 6px 2px 6px 16px; color: var(--fg); }
-.tabdate::before { content: "Cargando:"; font-family: var(--f-mono); font-weight: 400; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin-right: 8px; }
+.tabdate { margin-left: auto; flex: none; align-self: center; white-space: nowrap; font-family: var(--f-display); font-weight: 700; font-size: 15px; padding: 6px 2px 6px 16px; color: var(--fg); }
 .sortbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .seg button { appearance: none; border: 0; background: var(--surface2); padding: 6px 14px; font-weight: 600; font-size: 13px; cursor: pointer; color: var(--muted); }
