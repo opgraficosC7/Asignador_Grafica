@@ -434,6 +434,7 @@ body.in .gate { display: none; }
         <label for="copyTo">Copiar las tareas de este día a</label>
         <select id="copyTo"></select>
         <button class="btn ghost sm" id="copyTasks" type="button">Copiar</button>
+        <button class="btn ghost sm" id="copyPrevWk" type="button">Traer tareas de la semana anterior</button>
         <span class="count" id="copyMsg" role="status"></span>
       </div>
     <div class="fgroup">
@@ -494,6 +495,8 @@ body.in .gate { display: none; }
         <button class="btn sm" id="pdfBtn" type="button">Guardar PDF</button>
         <button class="btn sm" id="xlsBtn" type="button">Guardar Excel</button>
         <button class="btn sm" id="imgBtn" type="button">Guardar imagen</button>
+        <button class="btn sm wa" id="shPdf" type="button">Compartir PDF</button>
+        <button class="btn sm wa" id="shImg" type="button">Compartir imagen</button>
       </div>
     </div>
     <div id="resultBody" class="result"></div>
@@ -519,6 +522,15 @@ body.in .gate { display: none; }
         <button class="btn ghost sm" id="dlBackup" type="button">Descargar copia</button>
         <button class="btn ghost sm" id="ldBackup" type="button">Cargar copia</button>
       </div>
+    </div>
+    <div class="fgroup">
+      <h3>Copia por período</h3>
+      <div class="btns">
+        <select id="bkScope" aria-label="Período de la copia"><option value="day">Un día</option><option value="week">Una semana</option><option value="month">Un mes</option></select>
+        <input type="date" id="bkDate" aria-label="Fecha de la copia">
+        <button class="btn ghost sm" id="bkDl" type="button">Descargar copia del período</button>
+      </div>
+      <p class="count" id="bkInfo"></p>
     </div>
     <input type="file" id="fBackup" accept=".json,application/json" hidden>
     <input type="file" id="fPeople" accept=".json,application/json" hidden>
@@ -648,7 +660,7 @@ window.__startApp = function (user) {
     }
   })();
   var LEG_SIG = null;
-  (function () { var before = stable(core(S)); if (upgradeS()) LEG_SIG = before; })();
+  (function () { var before = stable(core(S)); var a = stampWk(), b = upgradeS(); if (a || b) LEG_SIG = before; })();
   var SAMPLE_SIG = null;
   var CL = { sig: LEG_SIG || stable(core(S)), timer: null, dirty: false };   /* estado de la sincronización con la nube */
   var addFor = null;   /* persona cuyo formulario "Agregar tarea" está abierto en el reparto */
@@ -686,7 +698,14 @@ window.__startApp = function (user) {
     if (!p.over[k]) p.over[k] = clone(p.week);
     return p.over[k][S.day];
   }
-  function dayTasks() { return S.tasks.filter(function (t) { return t.day === S.day; }); }
+  function dayTasks() { return S.tasks.filter(function (t) { return t.wk === S.weekStart && t.day === S.day; }); }
+  /* Cada tarea pertenece a una fecha concreta: t.wk = lunes de su semana ('AAAA-MM-DD') + t.day = 0..6. */
+  function stampWk() {
+    var ch = false;
+    S.tasks.forEach(function (t) { if (!t.wk) { t.wk = S.weekStart; ch = true; } });
+    return ch;
+  }
+  function taskIso(t) { var m = parseIso(t.wk); return m ? isoOf(new Date(m.getFullYear(), m.getMonth(), m.getDate() + (t.day | 0))) : ''; }
 
   /* ---------- algoritmo ---------- */
   function mulberry(a) {
@@ -853,7 +872,7 @@ window.__startApp = function (user) {
     if (!S.tasks.some(function (t) { return !Array.isArray(t.who); })) return false;
     var keep = S.day;
     for (var d = 0; d < 7; d++) {
-      var dt = S.tasks.filter(function (t) { return t.day === d; });
+      var dt = S.tasks.filter(function (t) { return t.wk === S.weekStart && t.day === d; });
       if (!dt.some(function (t) { return !Array.isArray(t.who); })) continue;
       S.day = d;
       var R = null;
@@ -876,7 +895,7 @@ window.__startApp = function (user) {
     $('#weekLabel').textContent = weekLabel();
     var wp = $('#weekPick'); if (wp) wp.value = isoOf(dayDate(S.day));
     $('#days').innerHTML = DAYS.map(function (n, d) {
-      var c = S.tasks.filter(function (t) { return t.day === d; }).length, dt = dayDate(d);
+      var c = S.tasks.filter(function (t) { return t.wk === S.weekStart && t.day === d; }).length, dt = dayDate(d);
       var cnt = c + (c === 1 ? ' tarea' : ' tareas');
       return '<button class="day" type="button" role="tab" data-day="' + d + '" aria-selected="' + (d === S.day) + '" aria-label="' + esc(dayFull(d)) + ', ' + cnt + '">' +
         (isToday(d) ? '<i class="td" title="Hoy"></i>' : '') +
@@ -1203,6 +1222,7 @@ window.__startApp = function (user) {
     renderHistory();
     if (mainEl.dataset.tab === 'send' && HZ) renderSend();
     $('#bdP').textContent = S.people.length; $('#bdT').textContent = dayTasks().length;
+    if (typeof bkRefresh === 'function' && $('#bkDate')) bkRefresh();
     $('#note').hidden = !S.example;
   }
 
@@ -1246,7 +1266,7 @@ window.__startApp = function (user) {
     en = fixEnd(s, en);
     histAdd($('#tName').value);
     var name = $('#tName').value.trim() || ('Tarea ' + (dayTasks().length + 1));
-    S.tasks.push({ id: nid(), day: S.day, name: name, s: s, e: en, place: $('#tPlace').value.trim(), who: [] });
+    S.tasks.push({ id: nid(), wk: S.weekStart, day: S.day, name: name, s: s, e: en, place: $('#tPlace').value.trim(), who: [] });
     $('#tName').value = ''; $('#tPlace').value = ''; refresh(); $('#tName').focus();
   });
 
@@ -1386,13 +1406,28 @@ window.__startApp = function (user) {
     var v = $('#copyTo').value, src = dayTasks();
     var targets = v === 'wk' ? [0, 1, 2, 3, 4].filter(function (d) { return d !== S.day; }) : [+v];
     if (!src.length) { $('#copyMsg').textContent = 'Este día no tiene tareas para copiar.'; return; }
-    S.tasks = S.tasks.filter(function (t) { return targets.indexOf(t.day) < 0; });
+    S.tasks = S.tasks.filter(function (t) { return t.wk !== S.weekStart || targets.indexOf(t.day) < 0; });
     targets.forEach(function (d) {
-      src.forEach(function (t) { var c = { id: nid(), day: d, name: t.name, s: t.s, e: t.e, place: t.place || '', who: (t.who || []).slice() }; if (t.ov) c.ov = clone(t.ov); S.tasks.push(c); });
+      src.forEach(function (t) { var c = { id: nid(), wk: S.weekStart, day: d, name: t.name, s: t.s, e: t.e, place: t.place || '', who: (t.who || []).slice() }; if (t.ov) c.ov = clone(t.ov); S.tasks.push(c); });
     });
     S.example = S.example;
     refresh();
     $('#copyMsg').textContent = 'Copiadas a ' + targets.map(function (d) { return SHORT[d]; }).join(', ') + '. Reemplazaron las que había.';
+  });
+
+  $('#copyPrevWk').addEventListener('click', function () {
+    var pm = weekMonday(); pm.setDate(pm.getDate() - 7);
+    var pk = isoOf(pm), src = S.tasks.filter(function (t) { return t.wk === pk; });
+    if (!src.length) { $('#copyMsg').textContent = 'La semana anterior no tiene tareas.'; return; }
+    var cur = S.tasks.filter(function (t) { return t.wk === S.weekStart; }).length;
+    function go() {
+      S.tasks = S.tasks.filter(function (t) { return t.wk !== S.weekStart; });
+      src.forEach(function (t) { var c = Object.assign({}, clone(t), { id: nid(), wk: S.weekStart }); S.tasks.push(c); });
+      S.example = false; selId = null; refresh();
+      $('#copyMsg').textContent = 'Se trajeron ' + src.length + (src.length === 1 ? ' tarea' : ' tareas') + ' de la semana anterior.';
+    }
+    if (!cur) { go(); return; }
+    if (confirm('Esta semana ya tiene ' + cur + ' tareas. ¿Reemplazarlas por las de la semana anterior (' + src.length + ')?')) go();
   });
 
   /* confirmación en dos pasos */
@@ -1405,7 +1440,7 @@ window.__startApp = function (user) {
     });
   }
   twoStep($('#clearTasks'), 'Tocá de nuevo para vaciar', function () {
-    S.tasks = S.tasks.filter(function (t) { return t.day !== S.day; }); S.example = false; refresh();
+    S.tasks = S.tasks.filter(function (t) { return t.wk !== S.weekStart || t.day !== S.day; }); S.example = false; refresh();
   });
   twoStep($('#clearAll'), 'Tocá de nuevo para vaciar todo', function () {
     S = { example: false, seed: 1, nextId: 1, day: S.day, weekStart: S.weekStart, rules: S.rules, people: [], tasks: [], history: S.history }; refresh();
@@ -1506,7 +1541,7 @@ window.__startApp = function (user) {
       else if (base.ov) delete base.ov[pid];
     } else {
       histAdd(nm);
-      S.tasks.push({ id: nid(), day: S.day, name: nm, s: s, e: en2, place: ($('#mtP').value || '').trim(), who: [pid] });
+      S.tasks.push({ id: nid(), wk: S.weekStart, day: S.day, name: nm, s: s, e: en2, place: ($('#mtP').value || '').trim(), who: [pid] });
     }
     addFor = null; refresh();
   });
@@ -1599,7 +1634,7 @@ window.__startApp = function (user) {
     });
   }
   function applyData(d) {
-    S.rules = d.rules; S.people = d.people; S.tasks = d.tasks; S.history = d.history; S.example = false; selId = null; upgradeS();
+    S.rules = d.rules; S.people = d.people; S.tasks = d.tasks; S.history = d.history; S.example = false; selId = null; stampWk(); upgradeS();
     tH.value = S.rules.targetH; gM.value = S.rules.gapMin; $('#pdfTitle').value = S.rules.title || '';
     refresh();
   }
@@ -1712,7 +1747,7 @@ window.__startApp = function (user) {
     S.rules = m.rules; S.people = m.people; S.tasks = m.tasks; S.history = m.history; S.example = false; S._ts = d.ts || 0;
     selId = null; addFor = null;
     CL.sig = stable(core(S)); CL.dirty = false;
-    upgradeS();
+    stampWk(); upgradeS();
     tH.value = S.rules.targetH; gM.value = S.rules.gapMin; $('#pdfTitle').value = S.rules.title || '';
     refresh();
   }
@@ -2047,6 +2082,42 @@ window.__startApp = function (user) {
   }
   $('#imgBtn').addEventListener('click', exportImg);
 
+  /* compartir (menú del celular: WhatsApp, etc.). Si el navegador no puede, descarga el archivo. */
+  async function shareOut(kind) {
+    if (pdfBusy) return;
+    var week = $('#pdfScope').value === 'week';
+    var days = week ? [0, 1, 2, 3, 4, 5, 6] : [S.day];
+    var rosters = days.map(rosterFor).filter(function (r) { return r.tasks > 0 && r.onCount > 0; });
+    if (!rosters.length) { setStatus(week ? 'No hay días con tareas y personas disponibles.' : 'Hace falta al menos una persona disponible y una tarea.'); return; }
+    pdfBusy = true; setStatus(kind === 'pdf' ? 'Armando el PDF…' : 'Armando la imagen…');
+    try {
+      var files = [], title = 'Reparto ' + (week ? weekLabel() : dayLow(S.day));
+      if (kind === 'pdf') {
+        files.push(new File([buildPdf([].concat.apply([], rosters.map(renderRosterPages)))], fileSlug(title) + '.pdf', { type: 'application/pdf' }));
+      } else {
+        rosters.forEach(function (r) {
+          renderRosterPages(r).forEach(function (pg, i, all) {
+            files.push(new File([pg.bytes], fileSlug('Reparto ' + dayLow(r.day)) + (all.length > 1 ? '-' + (i + 1) : '') + '.jpg', { type: 'image/jpeg' }));
+          });
+        });
+      }
+      var data = { files: files, title: title };
+      if (navigator.share && navigator.canShare && navigator.canShare(data)) {
+        try { await navigator.share(data); setStatus('Listo: elegí WhatsApp y el grupo o contacto.'); }
+        catch (err) { if (err && err.name === 'AbortError') setStatus('Se canceló el envío.'); else throw err; }
+      } else {
+        if (files.length === 1) saveBlob(files[0].name, files[0], files[0].type, 'Este navegador no puede compartir archivos. Se descargó ' + files[0].name + ': adjuntalo en WhatsApp.');
+        else {
+          var zn = fileSlug(title) + '.zip', zf = await Promise.all(files.map(async function (f) { return { name: f.name, data: new Uint8Array(await f.arrayBuffer()) }; }));
+          saveBlob(zn, zipStore(zf), 'application/zip', 'Este navegador no puede compartir archivos. Se descargó ' + zn + ': descomprimilo y adjuntá las imágenes en WhatsApp.');
+        }
+      }
+    } catch (err) { setStatus('No se pudo compartir.'); }
+    pdfBusy = false;
+  }
+  $('#shPdf').addEventListener('click', function () { shareOut('pdf'); });
+  $('#shImg').addEventListener('click', function () { shareOut('img'); });
+
   function saveXlsx(name, bytes, sheets) {
     var a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
@@ -2379,7 +2450,7 @@ window.__startApp = function (user) {
   function exportTasks(d) {
     return {
       tipo: 'tareas', version: 1, dia: DAYS[d],
-      tareas: S.tasks.filter(function (t) { return t.day === d; }).sort(function (a, b) { return a.s - b.s || a.e - b.e; }).map(function (t) {
+      tareas: S.tasks.filter(function (t) { return t.wk === S.weekStart && t.day === d; }).sort(function (a, b) { return a.s - b.s || a.e - b.e; }).map(function (t) {
         var o = { nombre: t.name, inicio: toStr(t.s), fin: toStr(t.e) };
         if (t.place) o.lugar = t.place;
         var ns = (t.who || []).map(function (id) { var p = person(id); return p ? p.name : null; }).filter(Boolean);
@@ -2486,7 +2557,7 @@ window.__startApp = function (user) {
       askConfirm('El archivo tiene ' + rows.length + (rows.length === 1 ? ' tarea' : ' tareas') + (obj.dia ? ' (del ' + String(obj.dia).toLowerCase() + ')' : '') + '. Reemplaza las ' + cur + ' del ' + dn + '.', 'Reemplazar tareas del ' + dn, function () {
         var day = S.day;
         var fresh = rows.map(function (r) {
-          var t = { id: nid(), day: day, name: r.name, s: r.s, e: r.e };
+          var t = { id: nid(), wk: S.weekStart, day: day, name: r.name, s: r.s, e: r.e };
           if (r.lugar) t.place = r.lugar;
           t.who = [];
           r.quienes.forEach(function (nm) {
@@ -2495,7 +2566,7 @@ window.__startApp = function (user) {
           });
           return t;
         });
-        S.tasks = S.tasks.filter(function (t) { return t.day !== day; }).concat(fresh);
+        S.tasks = S.tasks.filter(function (t) { return t.wk !== S.weekStart || t.day !== day; }).concat(fresh);
         fresh.forEach(function (t) { histAdd(t.name); });
         S.example = false; selId = null; refresh();
         fileMsg('Se cargaron ' + fresh.length + (fresh.length === 1 ? ' tarea' : ' tareas') + ' al ' + dn + '.');
@@ -2511,11 +2582,110 @@ window.__startApp = function (user) {
     saveFile('asignador-copia-' + dateStamp() + '.json', snapshotData());
   });
   $('#ldBackup').addEventListener('click', function () { $('#fBackup').click(); });
+
+  /* ---------- copias por día / semana / mes ---------- */
+  function periodRange(scope, iso) {
+    var d = parseIso(iso) || new Date(), a, b;
+    if (scope === 'day') { a = d; b = d; }
+    else if (scope === 'week') { a = mondayOf(d); b = new Date(a.getFullYear(), a.getMonth(), a.getDate() + 6); }
+    else { a = new Date(d.getFullYear(), d.getMonth(), 1); b = new Date(d.getFullYear(), d.getMonth() + 1, 0); }
+    return { a: a, b: b };
+  }
+  function withDate(dt, fn) {
+    var kw = S.weekStart, kd = S.day;
+    S.weekStart = isoOf(mondayOf(dt)); S.day = (dt.getDay() + 6) % 7;
+    try { return fn(S.day); } finally { S.weekStart = kw; S.day = kd; }
+  }
+  function buildPeriod(scope, iso) {
+    var r = periodRange(scope, iso), fa = isoOf(r.a), fb = isoOf(r.b);
+    var names = function (ids) { return (ids || []).map(function (id) { var q = person(id); return q ? q.name : null; }).filter(Boolean); };
+    var inR = S.tasks.filter(function (t) { var f = taskIso(t); return f && f >= fa && f <= fb; })
+      .sort(function (x, y) { return taskIso(x) < taskIso(y) ? -1 : taskIso(x) > taskIso(y) ? 1 : x.s - y.s || x.e - y.e; });
+    var tareas = inR.map(function (t) {
+      var o = { fecha: taskIso(t), nombre: t.name, inicio: toStr(t.s), fin: toStr(t.e) };
+      if (t.place) o.lugar = t.place;
+      var n = names(t.who); if (n.length) o.asignada_a = n;
+      if (t.ov) { var aj = {}; Object.keys(t.ov).forEach(function (id) { var q = person(+id) || person(id); if (q && t.ov[id].e > t.ov[id].s) aj[q.name] = { inicio: toStr(t.ov[id].s), fin: toStr(t.ov[id].e) }; }); if (Object.keys(aj).length) o.horario_propio = aj; }
+      return o;
+    });
+    var mons = {};
+    for (var d = new Date(r.a.getFullYear(), r.a.getMonth(), r.a.getDate()); d <= r.b; d.setDate(d.getDate() + 1)) mons[isoOf(mondayOf(d))] = 1;
+    var personas = S.people.map(function (q) {
+      var ov = {}; Object.keys(q.over || {}).forEach(function (k) { if (mons[k]) ov[k] = outWeek(q.over[k]); });
+      return { nombre: q.name, legajo: q.legajo || undefined, color: q.color, semana: outWeek(q.week), semanas: Object.keys(ov).length ? ov : undefined };
+    });
+    var reparto = [], seen = {};
+    inR.forEach(function (t) { seen[taskIso(t)] = 1; });
+    Object.keys(seen).sort().forEach(function (f) {
+      var dt = parseIso(f);
+      reparto.push(withDate(dt, function (day) {
+        var ro = rosterFor(day), R = currentAssign();
+        return {
+          fecha: f, dia: DAYS[day],
+          personas: ro.people.map(function (q) {
+            return q.legend !== undefined ? { nombre: q.name, no_disponible: q.legend } : { nombre: q.name, horario: q.horario, tareas: q.tasks.map(function (x) { var o = { inicio: x.from, fin: x.to, nombre: x.name }; if (x.place) o.lugar = x.place; return o; }) };
+          }),
+          sin_asignar: R.un.map(function (u) { return u.t.name + ' (' + toStr(u.t.s) + '–' + toStr(u.t.e) + ')'; })
+        };
+      }));
+    });
+    return { tipo: 'asignador-periodo', version: 1, alcance: scope, desde: fa, hasta: fb, guardado: new Date().toISOString(), reglas: S.rules, personas: personas, tareas: tareas, reparto: reparto };
+  }
+  function parsePeriod(o) {
+    if (!o || o.tipo !== 'asignador-periodo' || !Array.isArray(o.personas) || !Array.isArray(o.tareas) || !parseIso(o.desde) || !parseIso(o.hasta)) throw new Error('El archivo no es una copia por período de esta herramienta.');
+    var tareas = [];
+    o.tareas.forEach(function (t, i) {
+      var dt = parseIso(t && t.fecha), s = toMin(t && t.inicio), e = toMin(t && t.fin);
+      if (!dt || isNaN(s) || isNaN(e) || s === e) return;
+      var item = { wk: isoOf(mondayOf(dt)), day: (dt.getDay() + 6) % 7, name: String(t.nombre || '').trim() || ('Tarea ' + (i + 1)), s: s, e: fixEnd(s, e), place: String(t.lugar || '').trim().slice(0, 60), quienes: (Array.isArray(t.asignada_a) ? t.asignada_a : []).map(String), prop: t.horario_propio || null };
+      tareas.push(item);
+    });
+    return { desde: o.desde, hasta: o.hasta, alcance: o.alcance, personas: parsePeople({ tipo: 'personas', personas: o.personas }), tareas: tareas };
+  }
+  function applyPeriod(d) {
+    var byName = {}; S.people.forEach(function (q) { byName[nrm(q.name)] = q; });
+    var added = 0;
+    d.personas.forEach(function (q) {
+      var ex = byName[nrm(q.name)];
+      if (!ex) { S.people.push(q); byName[nrm(q.name)] = q; added++; return; }
+      if (q.over) { if (!ex.over) ex.over = {}; Object.keys(q.over).forEach(function (k) { ex.over[k] = q.over[k]; }); }
+    });
+    S.tasks = S.tasks.filter(function (t) { var f = taskIso(t); return !(f && f >= d.desde && f <= d.hasta); });
+    d.tareas.forEach(function (r) {
+      var t = { id: nid(), wk: r.wk, day: r.day, name: r.name, s: r.s, e: r.e, who: [] };
+      if (r.place) t.place = r.place;
+      r.quienes.forEach(function (nm) { var q = byName[nrm(nm)]; if (q && t.who.indexOf(q.id) < 0) t.who.push(q.id); });
+      if (r.prop) Object.keys(r.prop).forEach(function (nm) { var q = byName[nrm(nm)], v = r.prop[nm], s2 = toMin(v && v.inicio), e2 = toMin(v && v.fin); if (q && !isNaN(s2) && !isNaN(e2)) { if (!t.ov) t.ov = {}; t.ov[q.id] = { s: s2, e: fixEnd(s2, e2) }; } });
+      S.tasks.push(t); histAdd(t.name);
+    });
+    S.example = false; selId = null; refresh();
+    return added;
+  }
+  function fmtD(iso) { var x = parseIso(iso); return x ? x.getDate() + '/' + (x.getMonth() + 1) + '/' + x.getFullYear() : iso; }
+  function bkRefresh() {
+    var r = periodRange($('#bkScope').value, $('#bkDate').value), fa = isoOf(r.a), fb = isoOf(r.b);
+    var n = S.tasks.filter(function (t) { var f = taskIso(t); return f && f >= fa && f <= fb; }).length;
+    $('#bkInfo').textContent = (fa === fb ? 'Día ' + fmtD(fa) : 'Del ' + fmtD(fa) + ' al ' + fmtD(fb)) + ': ' + n + (n === 1 ? ' tarea' : ' tareas') + ', ' + S.people.length + (S.people.length === 1 ? ' persona' : ' personas') + '.';
+  }
+  $('#bkDate').value = isoOf(dayDate(S.day));
+  $('#bkScope').addEventListener('change', bkRefresh);
+  $('#bkDate').addEventListener('change', bkRefresh);
+  $('#bkDl').addEventListener('click', function () {
+    var sc = $('#bkScope').value, iso = $('#bkDate').value || isoOf(dayDate(S.day)), o = buildPeriod(sc, iso);
+    saveFile('asignador-copia-' + ({ day: 'dia', week: 'semana', month: 'mes' }[sc]) + '-' + o.desde + (o.desde === o.hasta ? '' : '_a_' + o.hasta) + '.json', o);
+  });
   $('#fBackup').addEventListener('change', function (e) {
     var f = e.target.files && e.target.files[0]; e.target.value = ''; if (!f) return;
     readFile(f, function (txt) {
-      var d;
-      try { d = parseData(JSON.parse(txt)); } catch (err) { badFile(err, 'Descargar copia'); return; }
+      var d, po = null;
+      try { var jo = JSON.parse(txt); if (jo && jo.tipo === 'asignador-periodo') po = parsePeriod(jo); else d = parseData(jo); } catch (err) { badFile(err, 'Descargar copia'); return; }
+      if (po) {
+        var al = { day: 'del día', week: 'de la semana', month: 'del mes' }[po.alcance] || 'del período';
+        askConfirm('Copia ' + al + ' (' + (po.desde === po.hasta ? fmtD(po.desde) : fmtD(po.desde) + ' al ' + fmtD(po.hasta)) + '): ' + po.tareas.length + (po.tareas.length === 1 ? ' tarea' : ' tareas') + ' y ' + po.personas.length + (po.personas.length === 1 ? ' persona' : ' personas') + '. Reemplaza las tareas de esas fechas; las demás fechas no se tocan.', 'Cargar copia del período', function () {
+          var ad = applyPeriod(po); fileMsg('Copia cargada.' + (ad ? ' Se agregaron ' + ad + (ad === 1 ? ' persona nueva.' : ' personas nuevas.') : ''));
+        });
+        return;
+      }
       askConfirm('La copia tiene ' + d.people.length + (d.people.length === 1 ? ' persona' : ' personas') + ' y ' + d.tasks.length + (d.tasks.length === 1 ? ' tarea' : ' tareas') + '. Reemplaza todos los datos actuales.', 'Cargar copia', function () {
         applyData(d); fileMsg('Copia cargada.');
       });
